@@ -5,6 +5,8 @@ namespace FreePBX\modules\Sccp_manager;
 class formcreate
 {
     use \FreePBX\modules\Sccp_Manager\sccpManTraits\helperFunctions;
+	public $buttonDefLabel;
+    public $buttonHelpLabel;
 
     public function __construct($parent_class = null) {
         $this->buttonDefLabel = 'chan-sccp';
@@ -46,7 +48,7 @@ class formcreate
                         <i class="fa fa-question-circle fpbx-help-icon" data-for="<?php echo $res_id; ?>"></i>
                     </div>
         <?php
-                    if (!empty($sccp_defaults[$shortId]['systemdefault'])) {
+                    if (!empty($sccp_defaults[$shortId]) && !empty($sccp_defaults[$shortId]['systemdefault'])) {
                         // There is a system default, so add button to customise or reset
                         //-- Start include of defaults button --
                         echo "<div class=col-md-3>";
@@ -60,7 +62,7 @@ class formcreate
             //if (!empty($fvalues[$res_n])) {
             $value->value = $fvalues[$res_n]['data'];
             if (!empty($fvalues[$res_n]['data'])) {
-                if ($sccp_defaults[$res_n]['systemdefault'] != $fvalues[$res_n]['data']) {
+                if (($sccp_defaults[$res_n]['systemdefault'] ?? '') != ($fvalues[$res_n]['data'] ?? '')) {
                     $usingSysDefaults = false;
                 }
             }
@@ -80,7 +82,8 @@ class formcreate
             echo $value->value;
             $i ++;
         }
-        if (!empty($sccp_defaults[$shortId]['systemdefault'])) {
+        if (!empty($sccp_defaults[$shortId]) && !empty($sccp_defaults[$shortId]['systemdefault'])) {
+
 
         ?>
                     </div>
@@ -283,16 +286,21 @@ class formcreate
                                 ?>
                                 <div class = "<?php echo $res_id;?> form-group form-inline" data-nextid=<?php echo $i;?> id= <?php echo $res_id . $i;?>>
                                 <?php
-                                foreach ($child->xpath('input') as $value) {
-                                    $field_id = (string)$value['field'];
-                                    $res_n = $res_id.'['.$i.']['.$field_id.']';
-                                    if (!empty($value->class)) {
-                                        $opt_at[$field_id]['class']='form-control ' .(string)$value->class;
-                                    }
+foreach ($child->xpath('input') as $value) {
+    $field_id = (string)$value['field'];
+    $res_n = $res_id.'['.$i.']['.$field_id.']';
 
-                                    $defValue = (isset($addrArr[$field_id])) ? $addrArr[$field_id]: "";
-                                    echo '<input type="text" name="'. $res_n.'" class="'.$opt_at[$field_id]['class'].'" value="'. $defValue .'"';
+    // Фикс для PHP 8.2: инициализация ключа перед использованием
+    if (!isset($opt_at[$field_id])) {
+        $opt_at[$field_id] = array('class' => 'form-control', 'options' => array(), 'nameseparator' => '');
+    }
 
+    if (!empty($value->class)) {
+        $opt_at[$field_id]['class']='form-control ' .(string)$value->class;
+    }
+
+    $defValue = (isset($addrArr[$field_id])) ? $addrArr[$field_id]: "";
+    echo '<input type="text" name="'. $res_n.'" class="'.$opt_at[$field_id]['class'].'" value="'. $defValue .'"';
 
                                     if (isset($value->options)) {
                                         foreach ($value->options ->attributes() as $optkey => $optval) {
@@ -381,10 +389,10 @@ class formcreate
                             $res_v = (string)$fvalues[$res_n]['data'];
                         }
                     }
-                    if ($sccp_defaults[$res_n]['systemdefault'] != $res_v) {
+                    if (isset($sccp_defaults[$res_n]['systemdefault']) && $sccp_defaults[$res_n]['systemdefault'] != $res_v) {
                         $usingSysDefaults = false;
                     }
-                    if (!empty($sccp_defaults[$res_n]['systemdefault'])) {
+                    if (!empty($sccp_defaults[$res_n]) && !empty($sccp_defaults[$res_n]['systemdefault'])) {
                     // There is a system default, so add button to customise or reset
                     // the closing } is after the code to include the button at line ~438
 
@@ -437,8 +445,9 @@ class formcreate
                         $opt_hide = '';
 
                         if ($usingSysDefaults) {
-                            $res_v = $sccp_defaults[$res_n]['systemdefault'];
-                        }
+    // Используем оператор ?? для защиты от Undefined array key
+    $res_v = $sccp_defaults[$res_n]['systemdefault'] ?? '';
+}
                         if (!empty($child->option_hide)) {
                             $opt_hide = ' class="sccp_button_hide" data-vhide="'.$child->option_hide.'" data-clhide="'.$child->option_hide['class'].'" ';
                         }
@@ -448,25 +457,30 @@ class formcreate
                             }
                             $opt_hide .= ' data-vshow="'.$child->option_show.'" data-clshow="'.$child->option_show['class'].'" ';
                         }
-                        foreach ($child->xpath('button') as $value) {
-                            $opt_disabled = '';
-                            if (in_array($value, $disabledButtons )) {
-                                $opt_disabled = 'disabled';
-                            }
-                            $val_check = strtolower((string)$value[@value]);
-                            if ($val_check == strtolower($res_v)) {
-                                $val_check = "checked";
-                            } else {
-                                if ($val_check == '' || $val_check == 'none' ) {
-                                   if (strtolower($res_v) == 'none' || $res_v == '' )  {
-                                      $val_check = "checked";
-                                   } else {$val_check = "";}
-                                } else {$val_check = "";}
-                            }
-                            echo "<input type=radio name= {$res_id} id=${res_id}_{$i} value='{$value[@value]}' {$val_check} {$opt_hide} {$opt_disabled}>";
-                            echo "<label for= {$res_id}_{$i}>{$value}</label>";
-                            $i++;
-                        }
+foreach ($child->xpath('button') as $value) {
+    $opt_disabled = '';
+    if (in_array($value, $disabledButtons )) {
+        $opt_disabled = 'disabled';
+    }
+    
+    // ИСПРАВЛЕНО: Добавлены кавычки вокруг value и удален символ @
+    $val_check = strtolower((string)$value['value']); 
+    
+    if ($val_check == strtolower($res_v)) {
+        $val_check = "checked";
+    } else {
+        if ($val_check == '' || $val_check == 'none' ) {
+            if (strtolower($res_v) == 'none' || $res_v == '' )  {
+                $val_check = "checked";
+            } else {$val_check = "";}
+        } else {$val_check = "";}
+    }
+    
+    // ИСПРАВЛЕНО: Заменено {$value[@value]} на {$value['value']}
+    echo "<input type=radio name= {$res_id} id={$res_id}_{$i} value='{$value['value']}' {$val_check} {$opt_hide} {$opt_disabled}>";
+    echo "<label for= {$res_id}_{$i}>{$value}</label>";
+    $i++;
+}
                         ?>
                         </div>
                     </div>

@@ -16,6 +16,7 @@ abstract class Event extends IncomingMessage
 {
 
     protected $_events;
+	public $_completed; // ДОБАВЬТЕ ЭТУ СТРОКУ
 
     public function getName()
     {

@@ -19,6 +19,8 @@
 //
 namespace FreePBX\modules\Core\Drivers;
 class Sccp extends \FreePBX\modules\Core\Driver {
+	 public $xml_data;
+	  public $sccpHelpInfo;
     // This is a map between sccpline fields and FreePBX fields.
     // TODO: List needs to be extended. Missing fields, not necessarily all required              
 /*              adhocNumber
@@ -229,6 +231,8 @@ class Sccp extends \FreePBX\modules\Core\Driver {
 
     public function getDeviceDisplay($display, $deviceInfo, $currentComponent, $primarySection) {
         global $amp_conf;
+		$videoCodecButtons = array();
+		$select = array();
         $activeCodecs = array();
         // load xml data to get help from same source as rest of module
         $xml_vars = $amp_conf['AMPWEBROOT'] . '/admin/modules/sccp_manager/conf/sccpgeneral.xml.v433';
@@ -237,8 +241,15 @@ class Sccp extends \FreePBX\modules\Core\Driver {
         if (empty($this->sccpHelpInfo)) {
             $sysConfiguration = \FreePbx::sccp_manager()->aminterface->getSCCPConfigMetaData('general');
             foreach ($sysConfiguration['Options'] as $key => $valueArray) {
-                foreach ($valueArray['Description'] as $descKey => $descValue) {
-                    $this->sccpHelpInfo[$valueArray['Name']] .= $descValue . '<br>';
+                // Добавлена проверка на существование имени и описания
+                if (isset($valueArray['Name']) && isset($valueArray['Description'])) {
+                    foreach ($valueArray['Description'] as $descKey => $descValue) {
+                        // Инициализируем ключ массива, если он не существует
+                        if (!isset($this->sccpHelpInfo[$valueArray['Name']])) {
+                            $this->sccpHelpInfo[$valueArray['Name']] = '';
+                        }
+                        $this->sccpHelpInfo[$valueArray['Name']] .= $descValue . '<br>';
+                    }
                 }
             }
             unset($sysConfiguration);
@@ -335,7 +346,7 @@ class Sccp extends \FreePBX\modules\Core\Driver {
                 case 'IS':
                     $select = array();
                     foreach ($child->xpath('button') as $value) {
-                        $select[] = array('value' => strtolower((string)$value[@value]), 'text' => (string)$value);
+                    $select[] = array('value' => strtolower((string)$value->attributes()->value), 'text' => (string)$value);
                     }
                     $hideButton = false;
                     if (($this->line_defaults['dndFeature'] == 'off') && ($child['id'] == 5)) {
@@ -412,7 +423,8 @@ class Sccp extends \FreePBX\modules\Core\Driver {
                                               );
                     unset($select);
                     break;
-                case 'SLG':
+                                case 'SLG':
+                    $select = array(); // Инициализация
                     $elementID = (string)$child->name;
                     $named_group = \FreePbx::sccp_manager()->dbinterface->getNamedGroup($elementID);
                     if (!empty($named_group[$elementID])) {
@@ -433,6 +445,7 @@ class Sccp extends \FreePBX\modules\Core\Driver {
                                               );
                     unset($select);
                     break;
+
                 case 'SLM':
                     if (function_exists('music_list')){
                         foreach (music_list() as $value) {

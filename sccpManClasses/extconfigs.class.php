@@ -4,6 +4,8 @@ namespace FreePBX\modules\Sccp_manager;
 
 class extconfigs
 {
+	public $paren_class;
+	public $sccpvalues;
     public function __construct($parent_class = null)
     {
         $this->paren_class = $parent_class;
@@ -44,13 +46,13 @@ class extconfigs
                 $haveDstNow = date('I');
                 $futureDateArray = array(2,4,6,8);
                 foreach ($futureDateArray as $numMonths) {
-                    $futureDate = (new \DateTime(null,new \DateTimeZone($index)))->modify("+{$numMonths} months");
+                    $futureDate = (new \DateTime('', new \DateTimeZone($index)))->modify("+{$numMonths} months");
                     if ($futureDate->format('I') != $haveDstNow) {
                         $usesDaylight = true;
                         break;
                     };
                 }
-                $thisTzOffset = (new \DateTime(null, new \DateTimeZone($index)))->getOffset();
+                $thisTzOffset = (new \DateTime('', new \DateTimeZone($index)))->getOffset();
 
                 // Now look for a match in cisco_tz_array based on offset and DST
                 // First correct offset if we have DST now as cisco offsets are
@@ -95,7 +97,7 @@ class extconfigs
         return array('offset' => $tzdata['offset'], 'daylight' => $tzdata['daylight'], 'cisco_code' => $cisco_code);
     }
 
-    private $sccpDefaults = array(
+    public $sccpDefaults = array(
         'servername' => 'VPBXSCCP',
         'bindaddr' => '0.0.0.0', "port" => '2000', # chan_sccp also supports ipv6
         'deny' => '0.0.0.0/0.0.0.0',
@@ -131,7 +133,7 @@ class extconfigs
         'dev_secureidleURL' => '',
         'dev_proxyServerURL' => ''
     );
-    private $keysetdefault = array('onhook' => 'redial,newcall,cfwdall,cfwdbusy,cfwdnoanswer,pickup,gpickup,dnd,private',
+    public $keysetdefault = array('onhook' => 'redial,newcall,cfwdall,cfwdbusy,cfwdnoanswer,pickup,gpickup,dnd,private',
         'connected' => 'hold,endcall,park,vidmode,select,cfwdall,cfwdbusy,idivert,monitor',
         'onhold' => 'resume,newcall,endcall,transfer,conflist,select,dirtrfr,idivert,meetme',
         'ringin' => 'answer,endcall,transvm,idivert',
@@ -147,7 +149,7 @@ class extconfigs
         'uriaction' => 'default');
 //   Cisco  Language Code / Directory
 //
-    private $cisco_language = array('ar_SA' => array('code' => 'ar', 'language' => 'Arabic', 'locale' => 'Arabic_Saudi_Arabia', 'codepage' => 'ISO8859-1'),
+    public $cisco_language = array('ar_SA' => array('code' => 'ar', 'language' => 'Arabic', 'locale' => 'Arabic_Saudi_Arabia', 'codepage' => 'ISO8859-1'),
         'bg_BG' => array('code' => 'bg', 'language' => 'Bulgarian', 'locale' => 'Bulgarian_Bulgaria', 'codepage' => 'ISO8859-1'),
         'cz_CZ' => array('code' => 'cz', 'language' => 'Czech', 'locale' => 'Czech_Czech_Republic', 'codepage' => 'ISO8859-1'),
         'da_DK' => array('code' => 'da', 'language' => 'Danish', 'locale' => 'Danish_Denmark', 'codepage' => 'ISO8859-1'),
@@ -185,7 +187,7 @@ class extconfigs
         'zh_CN' => array('code' => 'cn', 'language' => 'Chinese', 'locale' => 'Chinese_China', 'codepage' => 'ISO8859-1'),
         'zh_TW' => array('code' => 'zh', 'language' => 'Chinese', 'locale' => 'Chinese_Taiwan', 'codepage' => 'ISO8859-1')
     );
-    private $cisco_timezone = array(
+    public $cisco_timezone = array(
         'Dateline' => array('offset' => '-720', 'daylight' => false),
         'Samoa' => array('offset' => '-660', 'daylight' => false),
         'Hawaiian' => array('offset' => '-600', 'daylight' => false),

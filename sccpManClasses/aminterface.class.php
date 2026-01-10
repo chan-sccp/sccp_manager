@@ -11,20 +11,27 @@ namespace FreePBX\modules\Sccp_manager;
 
 class aminterface
 {
-
-    var $_socket;
-    var $_error;
-    var $_config;
-    var $_test;
-    private $_connect_state;
-    private $_lastActionClass;
-    private $_lastActionId;
-    private $_lastRequestedResponseHandler;
-    private $_ProcessingMessage;
-    private $_DumpMessage;
-    private $debug_level = 1;
-    private $_incomingRawMessage;
-    private $eventListEndEvent;
+    // Объявляем все свойства как public для совместимости с PHP 8.2
+    public $paren_class;
+    public $_socket;
+    public $_error;
+    public $_config;
+    public $_test;
+    public $_connect_state;
+    public $_lastActionClass;
+    public $_lastActionId;
+    public $_lastRequestedResponseHandler;
+    public $_ProcessingMessage;
+    public $_DumpMessage;
+    public $debug_level = 1;
+    public $_incomingRawMessage;
+    public $eventListEndEvent;
+    public $_context;
+    public $_eventListeners;
+    public $_incomingMsgObjectList;
+    public $eventListIsCompleted;
+    public $AmiEventHandlers;
+    public $AmiResponseHandlers;
 
     public function load_subspace($parent_class = null)
     {
@@ -155,7 +162,7 @@ class aminterface
     /*
     * Send action message to ami, and wait for Response
     */
-    public function send($message)
+public function send($message)
     {
         $_incomingRawMessage = array();
         $messageToSend = $message->serialize();
@@ -194,18 +201,13 @@ class aminterface
                 unset($_incomingRawMessage[$this->_lastActionId]);
                 unset($this->_incomingMsgObjectList[$this->_lastActionId]);
                 unset($this->_lastActionId);
-                if ($allReceived) {
-                    return $response;
-                }
-                // Something is missing from the events list received via AMI, or
-                // the control parameter at the end of the list has changed.
-                // This will cause an exception as returning a boolean instead of a Response
-                // Maybe should handle better, but
-                // need to break out of the loop as nothing more coming.
-                try {
-                    throw new \invalidArgumentException("Counts do not match on returned AMI Result");
-                } catch ( \invalidArgumentException $e) {
-                    echo substr(strrchr(get_class($response), '\\'), 1), " ", $e->getMessage(), "\n";
+
+                if (!$allReceived) {
+                    // Something is missing from the events list received via AMI, or
+                    // the control parameter at the end of the list has changed.
+                    // We simply echo the warning instead of throwing a fatal exception
+                    // and return the response anyway.
+                    echo substr(strrchr(get_class($response), '\\'), 1), " Counts do not match on returned AMI Result\n";
                 }
                 return $response;
             }

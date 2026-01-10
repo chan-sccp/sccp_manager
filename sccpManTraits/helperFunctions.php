@@ -1,6 +1,6 @@
 <?php
 
-namespace FreePBX\modules\Sccp_manager\sccpManTraits;
+namespace FreePBX\modules\sccp_manager\sccpManTraits;
 
 trait helperfunctions {
     private function convertCsvToArray($stringToConvert = "") {
@@ -14,7 +14,7 @@ trait helperfunctions {
             //internal is always the first setting if present
             if ($value == 'internal') {
                 $outputArr[] = array('internal' => 'on');
-                continue;
+                break;
             }
             // Now handle rest of value types
             $subArr = explode("/", $value);
@@ -44,11 +44,11 @@ trait helperfunctions {
             foreach ($arrayToConvert as $netValue) {
                 if (isset($netValue['internal'])) {
                     $output[] = 'internal';
-                    continue;
+                    break;
                 }
                 if (empty($netValue['net'])) {
                     // If network not set, user error, has added empty row so delete
-                    continue;
+                    break;
                 }
                 // If the mask has not been set, set to this subnet
                 $netValue['mask'] = (empty($netValue['mask'])) ? "255.255.255.0" : $netValue['mask'];
@@ -59,11 +59,11 @@ trait helperfunctions {
             foreach ($arrayToConvert as $ipArr) {
                 if (isset($ipArr['internal'])) {
                     // should not be set for an ip address
-                    continue;
+                    break;
                 }
                 if (empty($ipArr['ip'])) {
                     // If ip not set, user error, has added empty row so delete
-                    continue;
+                    break;
                 }
                 $ipArr['port'] = (empty($ipArr['port'])) ? "2000" : $ipArr['port'];
                 $output[] = implode(':', $ipArr);
@@ -89,13 +89,13 @@ trait helperfunctions {
         foreach ($result as $line) {
             $vals = preg_split("/\s+/", $line);
             if ($vals[3] == "mtu") {
-                continue;
+                break;
             }
             if ($vals[2] != "inet" && $vals[2] != "inet6") {
-                continue;
+                break;
             }
             if (preg_match("/(.+?)(?:@.+)?:$/", $vals[1], $res)) {
-                continue;
+                break;
             }
             $ret = preg_match("/(\d*+.\d*+.\d*+.\d*+)[\/(\d*+)]*/", $vals[3], $ip);
 
@@ -213,7 +213,7 @@ trait helperfunctions {
                             break;
                     }
                 }
-                continue;
+                break;
             }
             // Now iterate over sub directories
             $sub_find = $this->findAllFiles("$searchDir/$value", $file_mask, $mode);
@@ -303,12 +303,13 @@ trait helperfunctions {
 
                 $remoteFileName = ".sccp_manager_remap_probe_sentinel_temp".mt_rand(0, 9999999).".tlzz";
                 $remoteFileContent = "# This is a test file created by Sccp_Manager. It can be deleted without impact";
-                $testFtpDir = "{$this->sccpvalues['tftp_path']['data']}/settings";
+                $tftp_base = $this->sccpvalues['tftp_path']['data'] ?? '/tftpboot';
+$testFtpDir = "{$tftp_base}/settings";
 
                 // write a sentinel to a tftp subdirectory to see if mapping is working
 
                 if (is_dir($testFtpDir) && is_writable($testFtpDir)) {
-                    $tempFile = "${testFtpDir}/{$remoteFileName}";
+                    $tempFile = "{$testFtpDir}/{$remoteFileName}";
                     file_put_contents($tempFile, $remoteFileContent);
                     // try to pull the written file through tftp.
                     // this way we can determine if mapping is active and using sccp_manager maps
@@ -382,7 +383,7 @@ trait helperfunctions {
 
         foreach ($sccpvalues as $key => $value) {
             if (!in_array($key, $permittedSettings, true)) {
-                continue;
+                break;
             }
             if ($value['seq'] == 0) {
                 switch ($key) {
@@ -494,12 +495,12 @@ trait helperfunctions {
         foreach ($tmp_binds as $fpbx_protocol => $fpbx_bind) {
             foreach ($fpbx_bind as $protocol_ip => $protocol_port_arr) {
                 if (empty($protocol_port_arr)) {
-                    continue;
+                    break;
                 }
                 if (($protocol_ip == '0.0.0.0') || ($protocol_ip == '[::]')) {
                     foreach ($if_list as $if_type => $if_data) {
                         if ($if_data['ip'] == "127.0.0.1") {
-                            continue;
+                            break;
                         }
                         if (empty($result[$fpbx_protocol][$if_data['ip']])) {
                             $result[$fpbx_protocol][$if_data['ip']]= $protocol_port_arr;

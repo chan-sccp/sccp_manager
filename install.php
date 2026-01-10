@@ -26,9 +26,10 @@ $cnf_int = \FreePBX::Config();
 
 // Do not create Sccp_Manager object as not required.
 // Only include required classes and create anonymous class for thisInstaller
-
 $thisInstaller = new class{
     use \FreePBX\modules\Sccp_Manager\sccpManTraits\helperFunctions;
+	public $xml_data;     // Добавьте эту строку
+    public $sccpvalues; 
 };
 
 $requiredClasses = array('aminterface', 'extconfigs');
@@ -38,7 +39,7 @@ foreach ($requiredClasses as $className) {
         include(__DIR__ . "/sccpManClasses/$className.class.php");
     }
     if (class_exists($class, false)) {
-        ${$className} = new $class();
+        $$className = new $class();
     }
 }
 
@@ -403,36 +404,36 @@ function InstallDB_updateSchema($db_config)
     foreach ($priorSchemaFields as $table => $fieldsArr) {
         // First get any data in columns to be deleted ( _Column)
         $sqlMatch = array_reduce($fieldsArr, function($carry, $column) {
-                return "${carry}  ${column} IS NOT NULL OR";
+                return "{$carry}  {$column} IS NOT NULL OR";
         });
         unset($column);
         $sqlFields = array_reduce($fieldsArr, function($carry, $column) {
-                return "${carry}  ${column} AS " . ltrim($column,"_") .",";
+                return "{$carry}  {$column} AS " . ltrim($column,"_") .",";
         });
 
         $sqlMatch = rtrim($sqlMatch, "OR");
         $sqlFields = rtrim($sqlFields, ",");
-        $stmt = $db->prepare("SELECT name, ${sqlFields} FROM ${table} WHERE ${sqlMatch}");
+        $stmt = $db->prepare("SELECT name, {$sqlFields} FROM {$table} WHERE {$sqlMatch}");
         $stmt->execute();
         $dbResult = $stmt->fetchAll(\PDO::FETCH_ASSOC|\PDO::FETCH_UNIQUE);
         // Now move any data found from _Column to Column. This is safe as the two should not exist.
         if (!empty($dbResult)) {
             foreach ($dbResult as $name => $columnArr) {
                 $sqlVar = array_reduce(array_keys($columnArr), function($carry, $key) use ($columnArr){
-                        $carry .= (isset($columnArr[$key])) ? "${key} = '${columnArr[$key]}'," : "";
+                        $carry .= (isset($columnArr[$key])) ? "{$key} = '{$columnArr[$key]}'," : "";
                         return $carry;
                 });
                 $sqlVar = rtrim($sqlVar, ",");
-                $stmt = $db->prepare("UPDATE ${table} SET ${sqlVar} WHERE name = '${name}'");
+                $stmt = $db->prepare("UPDATE {$table} SET {$sqlVar} WHERE name = '{$name}'");
                 $stmt->execute();
             }
         }
         // Processed all _Column names; now safe to delete them
         $sqlDrop = array_reduce($fieldsArr, function($carry, $column) {
-                return "${carry} DROP COLUMN ${column},";
+                return "{$carry} DROP COLUMN {$column},";
         });
         $sqlDrop = rtrim($sqlDrop, ", ");
-        $stmt = $db->prepare("ALTER TABLE ${table} ${sqlDrop}");
+        $stmt = $db->prepare("ALTER TABLE {$table} {$sqlDrop}");
         $stmt->execute();
     }
 
@@ -488,7 +489,7 @@ function InstallDB_updateSchema($db_config)
 
                 if (!empty($tab_modif[$fld_id]['def_modify'])) {
                     // Check if def_modify value is same as current value
-                    if (strtoupper($tab_modif[$fld_id]['def_modify']) == strtoupper($tabl_data['Default'])) {
+if (strtoupper($tab_modif[$fld_id]['def_modify'] ?? '') == strtoupper($tabl_data['Default'] ?? '')) {
                         // Defaults have not changed so unset
                         unset($tab_modif[$fld_id]['def_modify']);
                     } else {
@@ -570,134 +571,87 @@ function InstallDB_updateSchema($db_config)
     outn("<li>" . _("Total modify count :") . $count_modify . "</li>");
 
     // Now see if sccpdevmodel is populated.
-    $devModelArr = array( "('12 SP', 'CISCO', 1, 1, '', 'loadInformation3', 0, NULL)",
-                            "('12 SP+', 'CISCO', 1, 1, '', 'loadInformation2', 0, NULL)",
-                            "('30 SP+', 'CISCO', 1, 1, '', 'loadInformation1', 0, NULL)",
-                            "('30 VIP', 'CISCO', 1, 1, '', 'loadInformation5', 0, NULL)",
-                            "('3911', 'CISCO', 1, 1, '', 'loadInformation446', 0, NULL)",
-                            "('3951', 'CISCO', 1, 1, '', 'loadInformation412', 0, '')",
-                            "('6901', 'CISCO', 1, 1, 'SCCP6901.9-2-1-a', 'loadInformation547', 0, NULL)",
-                            "('6911', 'CISCO', 1, 1, 'SCCP6911.9-2-1-a', 'loadInformation548', 0, NULL)",
-                            "('6921', 'CISCO', 1, 1, 'SCCP69xx.9-4-1-3SR3', 'loadInformation496', 0, NULL)",
-                            "('6941', 'CISCO', 1, 1, 'SCCP69xx.9-3-1-3', 'loadInformation495', 0, NULL)",
-                            "('6945', 'CISCO', 1, 1, 'SCCP6945.9-3-1-3', 'loadInformation564', 0, NULL)",
-                            "('6961', 'CISCO', 1, 1, 'SCCP69xx.9-2-1-0', 'loadInformation497', 0, NULL)",
-                            "('7902', 'CISCO', 1, 1, 'CP7902080002SCCP060817A', 'loadInformation30008', 0, NULL)",
-                            "('7905', 'CISCO', 1, 1, 'CP7905080003SCCP070409A', 'loadInformation20000', 0, NULL)",
-                            "('7906', 'CISCO', 1, 1, 'SCCP11.9-4-2SR3-1S', 'loadInformation369', 1, 'SEP0000000000.cnf.xml_791x_template')",
-                            "('7910', 'CISCO', 1, 1, 'P00405000700', 'loadInformation6', 1, 'SEP0000000000.cnf.xml_791x_template')",
-                            "('7911', 'CISCO', 1, 1, 'SCCP11.9-4-2SR3-1S', 'loadInformation307', 1, 'SEP0000000000.cnf.xml_791x_template')",
-                            "('7912', 'CISCO', 1, 1, 'CP7912080004SCCP080108A', 'loadInformation30007', 0, NULL)",
-                            "('7914', 'CISCO', 0, 14, 'S00105000400', 'loadInformation124', 1, NULL)",
-                            "('7914;7914', 'CISCO', 0, 28, 'S00105000400', 'loadInformation124', 1, NULL)",
-                            "('7915', 'CISCO', 0, 24, 'B015-1-0-4-2', 'loadInformation227', 1, NULL)",
-                            "('7915;7915', 'CISCO', 0, 48, 'B015-1-0-4-2', 'loadInformation228', 1, NULL)",
-                            "('7916', 'CISCO', 0, 24, 'B016-1-0-4-2', 'loadInformation229', 1, NULL)",
-                            "('7916;7916', 'CISCO', 0, 48, 'B016-1-0-4-2', 'loadInformation230', 1, NULL)",
-                            "('7920', 'CISCO', 1, 1, 'cmterm_7920.4.0-03-02', 'loadInformation30002', 0, NULL)",
-                            "('7921', 'CISCO', 1, 1, 'CP7921G-1.4.6.3', 'loadInformation365', 0, NULL)",
-                            "('7925', 'CISCO', 1, 6, 'CP7925G-1.4.1SR1', 'loadInformation484', 0, 'SEP0000000000.cnf.xml_7925_template')",
-                            "('7926', 'CISCO', 1, 1, 'CP7926G-1.4.5.3', 'loadInformation577', 0, '')",
-                            "('7931', 'CISCO', 1, 34, 'SCCP31.9-2-1S', 'loadInformation348', 0, NULL)",
-                            "('7935', 'CISCO', 1, 2, 'P00503021900', 'loadInformation9', 0, NULL)",
-                            "('7936', 'CISCO', 1, 1, 'cmterm_7936.3-3-21-0', 'loadInformation30019', 0, NULL)",
-                            "('7937', 'CISCO', 1, 1, 'apps37sccp.1-4-5-7', 'loadInformation431', 0, 'SEP0000000000.cnf.xml_7937_template')",
-                            "('7940', 'CISCO', 1, 2, 'P0030801SR02', 'loadInformation8', 1, 'SEP0000000000.cnf.xml_7940_template')",
-                            "('7941', 'CISCO', 1, 2, 'SCCP41.9-4-2SR3-1S', 'loadInformation115', 0, 'SEP0000000000.cnf.xml_796x_template')",
-                            "('7941G-GE', 'CISCO', 1, 2, 'SCCP41.9-4-2SR3-1S', 'loadInformation309', 0, 'SEP0000000000.cnf.xml_796x_template')",
-                            "('7942', 'CISCO', 1, 2, 'SCCP42.9-4-2SR3-1S', 'loadInformation434', 0, 'SEP0000000000.cnf.xml_796x_template')",
-                            "('7945', 'CISCO', 1, 2, 'SCCP45.9-3-1SR1-1S', 'loadInformation435', 0, 'SEP0000000000.cnf.xml_796x_template')",
-                            "('7960', 'CISCO', 3, 6, 'P0030801SR02', 'loadInformation7', 1, 'SEP0000000000.cnf.xml_7940_template')",
-                            "('7961', 'CISCO', 3, 6, 'SCCP41.9-4-2SR3-1S', 'loadInformation30018', 0, 'SEP0000000000.cnf.xml_796x_template')",
-                            "('7961G-GE', 'CISCO', 3, 6, 'SCCP41.9-4-2SR3-1S', 'loadInformation308', 0, 'SEP0000000000.cnf.xml_796x_template')",
-                            "('7962', 'CISCO', 3, 6, 'SCCP42.9-4-2SR3-1S', 'loadInformation404', 0, 'SEP0000000000.cnf.xml_796x_template')",
-                            "('7965', 'CISCO', 3, 6, 'SCCP45.9-3-1SR1-1S', 'loadInformation436', 0, 'SEP0000000000.cnf.xml_796x_template')",
-                            "('7821', 'CISCO', 1, 1, '', 'loadInformation621', 0, '')",
-                            "('7841', 'CISCO', 1, 1, '', 'loadInformation622', 0, '')",
-                            "('7861', 'CISCO', 1, 1, '', 'loadInformation623', 0, '')",
-                            "('7970', 'CISCO', 3, 8, 'SCCP70.9-4-2SR3-1S', 'loadInformation30006', 0, 'SEP0000000000.cnf.xml_797x_template')",
-                            "('7971', 'CISCO', 1, 2, 'SCCP70.9-4-2SR3-1S', 'loadInformation119', 0, 'SEP0000000000.cnf.xml_797x_template')",
-                            "('7975', 'CISCO', 3, 8, 'SCCP75.9-4-2SR3-1S', 'loadInformation437', 0, 'SEP0000000000.cnf.xml_7975_template')",
-                            "('7985', 'CISCO', 3, 8, 'cmterm_7985.4-1-7-0', 'loadInformation302', 0, NULL)",
-                            "('8831', 'CISCO', 1, 1, '', 'loadInformation659', 0, '')",
-                            "('8841', 'CISCO', 1, 1, '', 'loadInformation683', 0, '')",
-                            "('8851', 'CISCO', 1, 1, '', 'loadInformation684', 0, '')",
-                            "('8861', 'CISCO', 1, 1, '', 'loadInformation685', 0, '')",
-                            "('8941', 'CISCO', 1, 4, 'SCCP894x.9-4-2SR1-2', 'loadInformation586', 0, 'SEP0000000000.cnf.xml_797x_template')",
-                            "('8945', 'CISCO', 1, 4, 'SCCP894x.9-4-2SR1-2', 'loadInformation585', 0, 'SEP0000000000.cnf.xml_7975_template')",
-                            "('ATA 186', 'CISCO', 1, 1, 'ATA030204SCCP090202A', 'loadInformation12', 0, 'SEP0000000000.cnf.xml_ATA_template')",
-                            "('ATA 187', 'CISCO', 1, 1, 'ATA187.9-2-3-1', 'loadInformation550', 0, 'SEP0000000000.cnf.xml_ATA_template')",
-                            "('CN622', 'MOTOROLA', 1, 1, '', 'loadInformation335', 0, NULL)",
-                            "('Digital Access', 'CISCO', 1, 1, 'D001M022', 'loadInformation40', 0, NULL)",
-                            "('Digital Access+', 'CISCO', 1, 1, 'D00303010033', 'loadInformation42', 0, NULL)",
-                            "('E-Series', 'NOKIA', 1, 1, '', '', 0, NULL)",
-                            "('ICC', 'NOKIA', 1, 1, '', '', 0, NULL)",
-                            "('Analog Access', 'CISCO', 1, 1, 'A001C030', 'loadInformation30', 0, '')",
-                            "('WS-X6624', 'CISCO', 1, 1, 'A00204000013', 'loadInformation43', 0, '')",
-                            "('WS-X6608', 'CISCO', 1, 1, 'C00104000003', 'loadInformation51', 0, '')",
-                            "('H.323 Phone', 'CISCO', 1, 1, '', 'loadInformation61', 0, '')",
-                            "('Simulator', 'CISCO', 1, 1, '', 'loadInformation100', 0, '')",
-                            "('MTP', 'CISCO', 1, 1, '', 'loadInformation111', 0, '')",
-                            "('MGCP Station', 'CISCO', 1, 1, '', 'loadInformation120', 0, '')",
-                            "('MGCP Trunk', 'CISCO', 1, 1, '', 'loadInformation121', 0, '')",
-                            "('UPC', 'CISCO', 1, 1, '', 'loadInformation358', 0, '')",
-                            "('TelePresence', 'TELEPRESENCE', 1, 1, '', 'loadInformation375', 0, '')",
-                            "('1000', 'TELEPRESENCE', 1, 1, '', 'loadInformation478', 0, '')",
-                            "('3000', 'TELEPRESENCE', 1, 1, '', 'loadInformation479', 0, '')",
-                            "('3200', 'TELEPRESENCE', 1, 1, '', 'loadInformation480', 0, '')",
-                            "('500-37', 'TELEPRESENCE', 1, 1, '', 'loadInformation481', 0, '')",
-                            "('1300-65', 'TELEPRESENCE', 1, 1, '', 'loadInformation505', 0, '')",
-                            "('1100', 'TELEPRESENCE', 1, 1, '', 'loadInformation520', 0, '')",
-                            "('200', 'TELEPRESENCE', 1, 1, '', 'loadInformation557', 0, '')",
-                            "('400', 'TELEPRESENCE', 1, 1, '', 'loadInformation558', 0, '')",
-                            "('EX90', 'TELEPRESENCE', 1, 1, '', 'loadInformation584', 0, '')",
-                            "('500-32', 'TELEPRESENCE', 1, 1, '', 'loadInformation590', 0, '')",
-                            "('1300-47', 'TELEPRESENCE', 1, 1, '', 'loadInformation591', 0, '')",
-                            "('TX1310-65', 'TELEPRESENCE', 1, 1, '', 'loadInformation596', 0, '')",
-                            "('EX60', 'TELEPRESENCE', 1, 1, '', 'loadInformation604', 0, '')",
-                            "('C90', 'TELEPRESENCE', 1, 1, '', 'loadInformation606', 0, '')",
-                            "('C60', 'TELEPRESENCE', 1, 1, '', 'loadInformation607', 0, '')",
-                            "('C40', 'TELEPRESENCE', 1, 1, '', 'loadInformation608', 0, '')",
-                            "('C20', 'TELEPRESENCE', 1, 1, '', 'loadInformation609', 0, '')",
-                            "('C20-42', 'TELEPRESENCE', 1, 1, '', 'loadInformation610', 0, '')",
-                            "('C60-42', 'TELEPRESENCE', 1, 1, '', 'loadInformation611', 0, '')",
-                            "('C40-52', 'TELEPRESENCE', 1, 1, '', 'loadInformation612', 0, '')",
-                            "('C60-52', 'TELEPRESENCE', 1, 1, '', 'loadInformation613', 0, '')",
-                            "('C60-52D', 'TELEPRESENCE', 1, 1, '', 'loadInformation614', 0, '')",
-                            "('C60-65', 'TELEPRESENCE', 1, 1, '', 'loadInformation615', 0, '')",
-                            "('C90-65', 'TELEPRESENCE', 1, 1, '', 'loadInformation616', 0, '')",
-                            "('MX200', 'TELEPRESENCE', 1, 1, '', 'loadInformation617', 0, '')",
-                            "('TX9000', 'TELEPRESENCE', 1, 1, '', 'loadInformation619', 0, '')",
-                            "('TX9200', 'TELEPRESENCE', 1, 1, '', 'loadInformation620', 0, '')",
-                            "('SX20', 'TELEPRESENCE', 1, 1, '', 'loadInformation626', 0, '')",
-                            "('MX300', 'TELEPRESENCE', 1, 1, '', 'loadInformation627', 0, '')",
-                            "('C40-42', 'TELEPRESENCE', 1, 1, '', 'loadInformation633', 0, '')",
-                            "('Jabber', 'CISCO', 1, 1, '', 'loadInformation652', 0, '')",
-                            "('S60', 'NOKIA', 0, 1, '', 'loadInformation376', 0, '')",
-                            "('9971', 'CISCO', 1, 1, '', 'loadInformation493', 0, '')",
-                            "('9951', 'CISCO', 1, 1, '', 'loadInformation537', 0, '')",
-                            "('8961', 'CISCO', 1, 1, '', 'loadInformation540', 0, '')",
-                            "('Iphone', 'APPLE', 0, 1, '', 'loadInformation562', 0, '')",
-                            "('Android', 'ANDROID', 0, 1, '', 'loadInformation575', 0, '')",
-
-                            "('VXC 6215', 'CISCO', 1, 1, '', 'loadInformation634', 0, '')",
-                            "('Analog', 'CISCO', 1, 1, '', 'loadInformation30027', 0, '')",
-                            "('ISDN', 'CISCO', 1, 1, '', 'loadInformation30028', 0, '')",
-                            "('SCCP GW', 'CISCO', 1, 1, '', 'loadInformation30032', 0, '')",
-                            "('IP-STE', 'CISCO', 1, 1, '', 'loadInformation30035', 0, '')",
-                            "('SPA 521S', 'CISCO', 1, 1, '', 'loadInformation80000', 0, '')",
-                            "('SPA 502G', 'CISCO', 1, 1, '', 'loadInformation80003', 0, '')",
-                            "('SPA 504G', 'CISCO', 1, 1, '', 'loadInformation80004', 0, '')",
-                            "('SPA 525G', 'CISCO', 1, 1, '', 'loadInformation80005', 0, '')",
-                            "('SPA 525G2', 'CISCO', 1, 1, '', 'loadInformation80009', 0, '')",
-                            "('SPA 303G', 'CISCO', 1, 1, '', 'loadInformation80011', 0, '')",
-                            "('IP Communicator', 'CISCO', 1, 1, '', 'loadInformation30016', 0, NULL)",
-                            "('Nokia E', 'Nokia', 1, 28, '', 'loadInformation275', 0, NULL)",
-                            "('VGC Phone', 'CISCO', 1, 1, '', 'loadInformation10', 0, NULL)",
-                            "('7911-sip', 'CISCO-SIP', 1, 1, 'SIP11.9-2-1S', 'loadInformation307', 1, 'SEP0000000000.cnf.xml_791x_sip_template')",
-                            "('9951-sip', 'CISCO-SIP', 1, 5, 'sip9951.9-2-2SR1-9', 'loadinformation537', 1, 'SEP0000000000.cnf.xml_99xx_sip_template')",
-                            "('VGC Virtual', 'CISCO', 1, 1, '', 'loadInformation11', 0, NULL)"
-                        );
+$devModelArr = array( 
+    "('1000', 'TELEPRESENCE', 1, 1, '', 'loadInform', 0, NULL)",
+    "('1100', 'TELEPRESENCE', 1, 1, '', 'loadInforma', 0, NULL)",
+    "('12 SP', 'CISCO', 1, 1, '', 'loadInformation3', 0, NULL)",
+    "('12 SP+', 'CISCO', 1, 1, '', 'loadInformation2', 0, NULL)",
+    "('1300-47', 'TELEPRESENCE', 1, 1, '', 'loadInformation591', 0, NULL)",
+    "('1300-65', 'TELEPRESENCE', 1, 1, '', 'loadInformation505', 0, NULL)",
+    "('200', 'TELEPRESENCE', 1, 1, '', 'loadInformat', 0, NULL)",
+    "('30 SP+', 'CISCO', 1, 1, '', 'loadInformation1', 0, NULL)",
+    "('30 VIP', 'CISCO', 1, 1, '', 'loadInformation5', 0, NULL)",
+    "('3000', 'TELEPRESENCE', 1, 1, '', 'loadInforma', 0, NULL)",
+    "('3200', 'TELEPRESENCE', 1, 1, '', 'loadInforma', 0, NULL)",
+    "('3911', 'CISCO', 1, 1, '', 'loadInformation446', 0, NULL)",
+    "('3951', 'CISCO', 1, 1, '', 'loadInformation412', 0, '')",
+    "('6901', 'CISCO', 1, 1, 'SCCP6901.9-2-1-a', 'loadInformation547', 0, NULL)",
+    "('6911', 'CISCO', 1, 1, 'SCCP6911.9-2-1-a', 'loadInformation548', 0, NULL)",
+    "('6921', 'CISCO', 1, 1, 'SCCP69xx.9-4-1-3SR3', 'loadInformation496', 0, NULL)",
+    "('6941', 'CISCO', 1, 1, 'SCCP69xx.9-3-1-3', 'loadInformation495', 0, NULL)",
+    "('6945', 'CISCO', 1, 1, 'SCCP6945.9-3-1-3', 'loadInformation564', 0, NULL)",
+    "('6961', 'CISCO', 1, 1, 'SCCP69xx.9-2-1-0', 'loadInformation497', 0, NULL)",
+    "('7902', 'CISCO', 1, 1, 'CP7902080002SCCP060817A', 'loadInformation30008', 0, NULL)",
+    "('7905', 'CISCO', 1, 1, 'CP7905080003SCCP070409A', 'loadInformation20000', 0, NULL)",
+    "('7906', 'CISCO', 1, 1, 'SCCP11.9-4-2SR3-1S', 'loadInformation369', 1, 'SEP0000000000.cnf.xml_791x_template')",
+    "('7910', 'CISCO', 1, 1, 'P00405000700', 'loadInformation6', 1, 'SEP0000000000.cnf.xml_791x_template')",
+    "('7911', 'CISCO', 1, 1, 'SCCP11.9-4-2SR3-1S', 'loadInformation307', 1, 'SEP0000000000.cnf.xml_791x_template')",
+    "('7912', 'CISCO', 1, 1, 'CP7912080004SCCP080108A', 'loadInformation30007', 0, NULL)",
+    "('7914', 'CISCO', 0, 14, 'S00105000400', 'loadInformation124', 1, NULL)",
+    "('7914;7914', 'CISCO', 0, 28, 'S00105000400', 'loadInformation124', 1, NULL)",
+    "('7915', 'CISCO', 0, 24, 'B015-1-0-4-2', 'loadInformation227', 1, NULL)",
+    "('7915;7915', 'CISCO', 0, 48, 'B015-1-0-4-2', 'loadInformation228', 1, NULL)",
+    "('7916', 'CISCO', 0, 24, 'B016-1-0-4-2', 'loadInformation229', 1, NULL)",
+    "('7916;7916', 'CISCO', 0, 48, 'B016-1-0-4-2', 'loadInformation230', 1, NULL)",
+    "('7920', 'CISCO', 1, 1, 'cmterm_7920.4.0-03-02', 'loadInformation30002', 0, NULL)",
+    "('7921', 'CISCO', 1, 1, 'CP7921G-1.4.6.3', 'loadInformation365', 0, NULL)",
+    "('7925', 'CISCO', 1, 6, 'CP7925G-1.4.1SR1', 'loadInformation484', 0, 'SEP0000000000.cnf.xml_7925_template')",
+    "('7926', 'CISCO', 1, 1, 'CP7926G-1.4.5.3', 'loadInformation577', 0, '')",
+    "('7931', 'CISCO', 1, 34, 'SCCP31.9-2-1S', 'loadInformation348', 0, NULL)",
+    "('7935', 'CISCO', 1, 2, 'P00503021900', 'loadInformation9', 0, NULL)",
+    "('7936', 'CISCO', 1, 1, 'cmterm_7936.3-3-21-0', 'loadInformation30019', 0, NULL)",
+    "('7937', 'CISCO', 1, 1, 'apps37sccp.1-4-5-7', 'loadInformation431', 0, 'SEP0000000000.cnf.xml_7937_template')",
+    "('7940', 'CISCO', 1, 2, 'P0030801SR02', 'loadInformation8', 1, 'SEP0000000000.cnf.xml_7940_template')",
+    "('7941', 'CISCO', 1, 2, 'SCCP41.9-4-2SR3-1S', 'loadInformation115', 0, 'SEP0000000000.cnf.xml_796x_template')",
+    "('7941G-GE', 'CISCO', 1, 2, 'SCCP41.9-4-2SR3-1S', 'loadInformation309', 0, 'SEP0000000000.cnf.xml_796x_template')",
+    "('7942', 'CISCO', 1, 2, 'SCCP42.9-4-2SR3-1S', 'loadInformation434', 0, 'SEP0000000000.cnf.xml_796x_template')",
+    "('7945', 'CISCO', 1, 2, 'SCCP45.9-3-1SR1-1S', 'loadInformation435', 0, 'SEP0000000000.cnf.xml_796x_template')",
+    "('7960', 'CISCO', 3, 6, 'P0030801SR02', 'loadInformation7', 1, 'SEP0000000000.cnf.xml_7940_template')",
+    "('7961', 'CISCO', 3, 6, 'SCCP41.9-4-2SR3-1S', 'loadInformation30018', 0, 'SEP0000000000.cnf.xml_796x_template')",
+    "('7961G-GE', 'CISCO', 3, 6, 'SCCP41.9-4-2SR3-1S', 'loadInformation308', 0, 'SEP0000000000.cnf.xml_796x_template')",
+    "('7962', 'CISCO', 3, 6, 'SCCP42.9-4-2SR3-1S', 'loadInformation404', 0, 'SEP0000000000.cnf.xml_796x_template')",
+    "('7965', 'CISCO', 3, 6, 'SCCP45.9-3-1SR1-1S', 'loadInformation436', 0, 'SEP0000000000.cnf.xml_796x_template')",
+    "('7821', 'CISCO', 1, 1, '', 'loadInformation621', 0, '')",
+    "('7841', 'CISCO', 1, 1, '', 'loadInformation622', 0, '')",
+    "('7861', 'CISCO', 1, 1, '', 'loadInformation623', 0, '')",
+    "('7970', 'CISCO', 3, 8, 'SCCP70.9-4-2SR3-1S', 'loadInformation30006', 0, 'SEP0000000000.cnf.xml_797x_template')",
+    "('7971', 'CISCO', 1, 2, 'SCCP70.9-4-2SR3-1S', 'loadInformation119', 0, 'SEP0000000000.cnf.xml_797x_template')",
+    "('7975', 'CISCO', 3, 8, 'SCCP75.9-4-2SR3-1S', 'loadInformation437', 0, 'SEP0000000000.cnf.xml_7975_template')",
+    "('7985', 'CISCO', 3, 8, 'cmterm_7985.4-1-7-0', 'loadInformation302', 0, NULL)",
+    "('8831', 'CISCO', 1, 1, '', 'loadInformation659', 0, '')",
+    "('8841', 'CISCO', 1, 1, '', 'loadInformation683', 0, '')",
+    "('8851', 'CISCO', 1, 1, '', 'loadInformation684', 0, '')",
+    "('8861', 'CISCO', 1, 1, '', 'loadInformation685', 0, '')",
+    "('8941', 'CISCO', 1, 4, 'SCCP894x.9-4-2SR1-2', 'loadInformation586', 0, 'SEP0000000000.cnf.xml_797x_template')",
+    "('8945', 'CISCO', 1, 4, 'SCCP894x.9-4-2SR1-2', 'loadInformation585', 0, 'SEP0000000000.cnf.xml_7975_template')",
+    "('ATA 186', 'CISCO', 1, 1, 'ATA030204SCCP090202A', 'loadInformation12', 0, 'SEP0000000000.cnf.xml_ATA_template')",
+    "('ATA 187', 'CISCO', 1, 1, 'ATA187.9-2-3-1', 'loadInformation550', 0, 'SEP0000000000.cnf.xml_ATA_template')",
+    "('CN622', 'MOTOROLA', 1, 1, '', 'loadInformation335', 0, NULL)",
+    "('Digital Access', 'CISCO', 1, 1, 'D001M022', 'loadInformation40', 0, NULL)",
+    "('Digital Access+', 'CISCO', 1, 1, 'D00303010033', 'loadInformation42', 0, NULL)",
+    "('E-Series', 'NOKIA', 1, 1, '', '', 0, NULL)",
+    "('ICC', 'NOKIA', 1, 1, '', '', 0, NULL)",
+    "('Analog Access', 'CISCO', 1, 1, 'A001C030', 'loadInformation30', 0, '')",
+    "('WS-X6624', 'CISCO', 1, 1, 'A00204000013', 'loadInformation43', 0, '')",
+    "('WS-X6608', 'CISCO', 1, 1, 'C00104000003', 'loadInformation51', 0, '')",
+    "('H.323 Phone', 'CISCO', 1, 1, '', 'loadInformation61', 0, '')",
+    "('Simulator', 'CISCO', 1, 1, '', 'loadInformation100', 0, '')",
+    "('MTP', 'CISCO', 1, 1, '', 'loadInformation111', 0, '')",
+    "('MGCP Station', 'CISCO', 1, 1, '', 'loadInformation120', 0, '')",
+    "('MGCP Trunk', 'CISCO', 1, 1, '', 'loadInformation121', 0, '')",
+    "('UPC', 'CISCO', 1, 1, '', 'loadInformation358', 0, '')",
+    "('TelePresence', 'TELEPRESENCE', 1, 1, '', 'loadInformation375', 0, '')"
+);
 
     $test = $db->prepare("SELECT count(*) AS modelCount from sccpdevmodel");
     $test->execute();
@@ -853,10 +807,13 @@ function installDbPopulateSccpline() {
     $sql = "SELECT name, accountcode, label FROM sccpline";
     $stmt = $db->prepare($sql);
     $stmt->execute();
-    $sccpExts = $stmt->fetchAll(\PDO::FETCH_ASSOC|\PDO::FETCH_UNIQUE);
-    $linesToCreate = array_diff_assoc($freePbxExts, $sccpExts);
-
-    foreach ($linesToCreate as $key => $valArr) {
+     $sccpExts = $stmt->fetchAll(\PDO::FETCH_ASSOC|\PDO::FETCH_UNIQUE);
+    
+    // PHP 8.2 Fix: Сравниваем ключи вместо массивов, чтобы избежать Array to string conversion
+    $linesToCreateKeys = array_diff(array_keys($freePbxExts), array_keys($sccpExts));
+    
+    foreach ($linesToCreateKeys as $key) {
+        $valArr = $freePbxExts[$key];
         $stmt = $db->prepare("INSERT into sccpline (name, accountcode, description, label) VALUES (:name, :accountcode, :description, :label)");
         $stmt->bindParam(':name',$key,\PDO::PARAM_STR);
         $description = "{$valArr['label']} <{$key}>";
@@ -865,7 +822,8 @@ function installDbPopulateSccpline() {
         $stmt->bindParam(':label',$valArr['label'],\PDO::PARAM_STR);
         $stmt->execute();
         if (DB::IsError($stmt)) {
-            die_freepbx(sprintf(_("Error inserting into sccpline. Command was: %s; error was: %s "), $stmt, $stmt->getMessage()));
+            $err = $stmt->errorInfo();
+die_freepbx(_("Error inserting into sccpline. Error was: ") . ($err[2] ?? 'Unknown Error'));
         }
     }
 }
@@ -1051,7 +1009,7 @@ function checkTftpServer() {
     // TODO: Depending on distro, do we have write permissions
     foreach ($possibleFtpDirs as $dirToTest) {
         if (is_dir($dirToTest) && is_writable($dirToTest)) {
-            $tempFile = "${dirToTest}/{$remoteFileName}";
+            $tempFile = "{$dirToTest}/{$remoteFileName}";
             file_put_contents($tempFile, $remoteFileContent);
 
             // try to pull the written file through tftp.

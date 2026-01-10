@@ -16,6 +16,8 @@ namespace FreePBX\modules\Sccp_manager;
 class xmlinterface
 {
     use \FreePBX\modules\Sccp_Manager\sccpManTraits\helperFunctions;
+	public $paren_class;
+    public $langCodeArray;
     private $val_null = 'NONE'; /// REPLACE to null Field
 
     public function __construct($parent_class = null)
@@ -85,7 +87,7 @@ class xmlinterface
 
         if (file_exists($xml_template)) {
             $xml_work = simplexml_load_file($xml_template);
-            $xnode = &$xml_work->callManagerGroup->members;
+            $xnode =$xml_work->callManagerGroup->members;
             $bind_tmp = $this->get_server_sccp_bind($data_values);
             //error_log("bind_tmp:".print_r($bind_tmp, true), 0);
             $ifc = 0;
@@ -117,7 +119,7 @@ class xmlinterface
             }
             foreach ($def_xml_locale as $key) {
                 if (!empty($xml_work->$key)) {
-                    $xnode = &$xml_work->$key;
+                    $xnode =$xml_work->$key;
                     switch ($key) {
                         case 'userLocale':
                         case 'networkLocaleInfo':
@@ -222,7 +224,7 @@ class xmlinterface
                     foreach ($xml_work->$key->children() as $dkey => $ddata) {
                         switch (strtolower($dkey)) {
                             case 'datetimesetting':
-                                $xnode = &$xml_node->$dkey;
+                                $xnode =$xml_node->$dkey;
                                 $tz_id = $data_values['ntp_timezone'];
                                 $TZdata = $data_values['ntp_timezone_id'];
                                 if (empty($TZdata)) {
@@ -245,7 +247,7 @@ class xmlinterface
                                 if ($data_values['srst_Option'] == 'user') {
                                     break;
                                 }
-                                $xnode = &$xml_node->$dkey;
+                                $xnode =$xml_node->$dkey;
                                 $xnode->name = $data_values['srst_Name'];
                                 $xnode->srstOption = $data_values['srst_Option'];
                                 $xnode->userModifiable = $data_values['srst_userModifiable'];
@@ -256,9 +258,9 @@ class xmlinterface
                                 //Now have an array of srst addresses - maybe empty
 
                                 foreach ($srst_addrs as $netKey => $netValue) {
-                                    $nodeName = "ipAddr${netKey}";
+                                    $nodeName = "ipAddr{$netKey}";
                                     $xnode->$nodeName = $netValue['ip'];
-                                    $nodeName = "port${netKey}";
+                                    $nodeName = "port{$netKey}";
                                     $xnode->$nodeName = $netValue['port'];
                                 }
                                 break;
@@ -266,7 +268,7 @@ class xmlinterface
                                 $xml_node->$dkey = strval(intval(intval($data_values['keepalive']) * 0.75));
                                 break;
                             case 'callmanagergroup':
-                                $xnode = &$xml_node->$dkey->members;
+                                $xnode =$xml_node->$dkey->members;
                                 $bind_tmp = $this->get_server_sccp_bind($data_values);
                                 $ifc = 0;
                                 foreach ($bind_tmp as $bind_value) {
@@ -510,7 +512,7 @@ class xmlinterface
                         foreach ($xml_work->$key->children() as $dkey => $ddata) {
                             switch ($dkey) {
                                 case 'dateTimeSetting':
-                                    $xnode = &$xml_node->$dkey;
+                                    $xnode =$xml_node->$dkey;
                                     $tz_id = $data_values['ntp_timezone'];
                                     $TZdata = $data_values['ntp_timezone_id'];
                                     if (empty($TZdata)) {
@@ -528,7 +530,7 @@ class xmlinterface
                                     // Ntp Config
                                     break;
                                 case 'callManagerGroup':
-                                    $xnode = &$xml_node->$dkey->members;
+                                    $xnode =$xml_node->$dkey->members;
                                     $ifc = 0;
                                     foreach ($sip_bind as $bind_ip => $bind_value) {
                                         $xnode_obj = clone $xnode->member;
@@ -560,7 +562,7 @@ class xmlinterface
                             }
                             switch ($dkey) {
                                 case 'sipProxies':
-                                    $xnode = &$xml_node->$dkey;
+                                    $xnode =$xml_node->$dkey;
                                     $xnode->backupProxy = $bind_ip_def;
                                     $xnode->backupProxyPort = $sip_bind[$bind_ip_def][$bind_proto];
                                     $xnode->emergencyProxy = $bind_proto;
@@ -571,7 +573,7 @@ class xmlinterface
 
                                     break;
                                 case 'sipLines':
-                                    $xnode = &$xml_node->$dkey;
+                                    $xnode =$xml_node->$dkey;
                                     $ifc = 0;
                                     if (!empty($data_values['siplines'])) {
                                         foreach ($data_values['siplines'] as $spkey => $spvalue) {

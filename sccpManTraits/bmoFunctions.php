@@ -1,6 +1,6 @@
 <?php
 
-namespace FreePBX\modules\Sccp_manager\sccpManTraits;
+namespace FreePBX\modules\sccp_manager\sccpManTraits;
 
 trait bmoFunctions {
 

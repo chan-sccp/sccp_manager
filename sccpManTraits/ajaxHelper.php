@@ -1,6 +1,6 @@
 <?php
 
-namespace FreePBX\modules\Sccp_manager\sccpManTraits;
+namespace FreePBX\modules\sccp_manager\sccpManTraits;
 
 trait ajaxHelper {
 
@@ -300,7 +300,7 @@ trait ajaxHelper {
                         $lineList[$uniqueLineList[$lineArr['name']]]['mac'] .= '<br>' . $lineArr['mac'];
                         $lineList[$uniqueLineList[$lineArr['name']]]['line_status'] .= '<br>' . $lineArr['line_status'];
                         unset($lineList[$key]);  // Drop this array as no longer used
-                        continue;
+                        break;
                     }
                     $uniqueLineList[$lineArr['name']] = $key;
                 }
@@ -466,7 +466,7 @@ trait ajaxHelper {
                 $save_settings[$key]['seq'] = $this->sccpvalues[$key]['seq'];
                 $save_settings[$key]['data'] = $this->convertArrayToCsv($value);
                 $save_settings[$key]['systemdefault'] = $this->sccpvalues[$key]['systemdefault'];
-                continue;
+                break;
             }
             // Now handle any normal data - arrays will not match as already handled.
             if (strpos($key, $hdr_prefix) === 0) {
@@ -475,17 +475,19 @@ trait ajaxHelper {
                         $save_settings[$key] = $this->sccpvalues[$key];
                         $save_settings[$key]['data'] = $value;
                 }
-                continue;
+                break;
             }
             // Finally treat values to be saved to sccpdevice and sccpline defaults.
             // TODO: Need to verify the tables defined in showGroup - some options maybe
             // device options, but if set by freePbx extensions, be in sccpline.
+			$sccpdevice_def = $this->sccpvalues['device'] ?? array();
+$sccpline_def = $this->sccpvalues['line'] ?? array();
             foreach (array('sccpdevice', 'sccpline') as $tableName) {
                 $key = (str_replace("{$tableName}_", '', $key, $count_mods));
                 if ($count_mods) {
                     // Have default to be saved to db table default
                     $tableName_def = "{$tableName}_def";
-                    if ((array_key_exists($key, ${$tableName_def})) && (${$tableName_def}[$key]['data'] == $value)) {
+                    if ((array_key_exists($key, $$tableName_def)) && ($$tableName_def[$key]['data'] == $value)) {
                         // Value unchanged so ignore
                     } else {
                         $dbSaveArray[$key] = array('table' => $tableName, 'field' => $key, 'Default' => $value);
@@ -510,7 +512,7 @@ trait ajaxHelper {
             foreach ($this->convertCsvToArray($this->sccpvalues[$fieldId]['data']) as $netValue) {
                 if (isset($netValue['internal'])) {
                     $output[] = 'internal';
-                    continue;
+                    break;
                 }
                 $output[] = implode('/', $netValue);
             }
@@ -619,7 +621,7 @@ trait ajaxHelper {
         foreach (array('language','country', 'firmware') as $section){
             if (!isset($dstDir[$section])) {
                 // No request for this section
-                continue;
+                break;
             }
             $srcDir = $srcDir[$section];
             $dstDir = $dstDir[$section];
@@ -706,16 +708,16 @@ trait ajaxHelper {
                     break;
                 default:
                     // handle vendor prefix
-                    if (!empty($get_settings["${hdr_vendPrefix}${key}"])) {
-                        $value = $get_settings["${hdr_vendPrefix}${key}"];
+                    if (!empty($get_settings["{$hdr_vendPrefix}{$key}"])) {
+                        $value = $get_settings["{$hdr_vendPrefix}{$key}"];
                     }
                     // handle array prefix
-                    if (!empty($get_settings["${hdr_arprefix}${key}"])) {
+                    if (!empty($get_settings["{$hdr_arprefix}{$key}"])) {
                         // Only 3 types of array returned permit,deny, setvar
                         $arr_data = '';
                         $arr_clear = false;
                         $output = array();
-                        foreach ($get_settings["${hdr_arprefix}${key}"] as $netValue) {
+                        foreach ($get_settings["{$hdr_arprefix}{$key}"] as $netValue) {
                             switch ($key) {
                                 case 'permit':
                                 case 'deny';

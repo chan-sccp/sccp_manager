@@ -13,9 +13,13 @@ namespace FreePBX\modules\Sccp_manager\aminterface;
 abstract class Response extends IncomingMessage
 {
 
-    protected $_events;
-    protected $_completed;
-    protected $keys;
+    public $eventListIsCompleted;
+    public $_events;
+    public $_completed;
+    public $keys;
+	public $eventListEndEvent; // ДОБАВЬТЕ ЭТУ СТРОКУ
+    public $_tables;          // Добавьте также эту строку, чтобы избежать следующей ошибки
+    public $_temptable;
 
     public function __construct($rawContent)
     {
@@ -116,7 +120,7 @@ class Login_Response extends Generic_Response
 
 class Command_Response extends Generic_Response
 {
-    private $_temptable;
+    public $_temptable;
     public function __construct($rawContent)
     {
         $this->_temptable = array();
@@ -176,8 +180,8 @@ class SCCPJSON_Response extends Generic_Response
 
 class SCCPGeneric_Response extends Response
 {
-    protected $_tables;
-    private $_temptable;
+    public $_tables;
+    public $_temptable;
 
     public function __construct($rawContent)
     {
@@ -248,7 +252,7 @@ class SCCPGeneric_Response extends Response
         }
     }
 
-    protected function ConvertTableData( $_tablename, array $_fkey, array $_fields)
+        protected function ConvertTableData( $_tablename, array $_fkey, array $_fields)
     {
         $result = array();
         $_rawtable = $this->Table2Array($_tablename);
@@ -258,51 +262,68 @@ class SCCPGeneric_Response extends Response
             $all_key_ok = true;
             // No need to test if $_fkey is array as array required
             foreach ($_fkey as $_fid) {
-                if (empty($_row[$_fid])) {
+                // Добавлена проверка на существование ключа
+                if (empty($_row[$_fid]) || !isset($_row[$_fid])) {
                     $all_key_ok = false;
                 } else {
                     $set_name[$_fid] = $_row[$_fid];
                 }
             }
-            $Data = &$result;
+            $Data =$result;
 
             if ($all_key_ok) {
                 foreach ($set_name as $value_id) {
-                    $Data = &$Data[$value_id];
+                    // Добавлена проверка на существование ключа
+                    if (!isset($Data[$value_id])) {
+                        $Data[$value_id] = array();
+                    }
+                    $Data =$Data[$value_id];
                 }
                 // Label converter in case labels and keys are different
                 foreach ($_fields as $value_key => $value_id) {
-                    $Data[$value_id] = $_row[$value_key];
+                    // Добавлена проверка на существование ключа
+                    if (isset($_row[$value_key])) {
+                        $Data[$value_id] = $_row[$value_key];
+                    }
                 }
             }
         }
         return $result;
     }
 
+
     protected function ConvertEventData(array $_fkey, array $_fields)
     {
         $result = array();
-
+ 
         foreach ($this->_events as $_row) {
             $all_key_ok = true;
             $tmp_result = $_row->getKeys();
             $set_name = array();
             // No need to test if $_fkey is arrray as array required
             foreach ($_fkey as $_fid) {
-                if (empty($tmp_result[$_fid])) {
+                // Добавлена проверка на существование ключа
+                if (empty($tmp_result[$_fid]) || !isset($tmp_result[$_fid])) {
                     $all_key_ok = false;
                 } else {
                     $set_name[$_fid] = $tmp_result[$_fid];
                 }
             }
-            $Data = &$result;
+            $Data =$result;
             if ($all_key_ok) {
                 foreach ($set_name as $value_id) {
-                    $Data = &$Data[$value_id];
+                    // Добавлена проверка на существование ключа
+                    if (!isset($Data[$value_id])) {
+                        $Data[$value_id] = array();
+                    }
+                    $Data =$Data[$value_id];
                 }
                 // Label converter in case labels and keys are different - not actually required.
                 foreach ($_fields as $value_id) {
-                    $Data[$value_id] = $tmp_result[$value_id];
+                    // Добавлена проверка на существование ключа
+                    if (isset($tmp_result[$value_id])) {
+                         $Data[$value_id] = $tmp_result[$value_id];
+                    }
                 }
             }
         }
