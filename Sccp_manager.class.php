@@ -1059,30 +1059,41 @@ use \FreePBX\modules\sccp_manager\sccpManTraits\bmoFunctions;
 
         // Update info from sccp_db
         $tmp_data = $this->dbinterface->getSccpDeviceTableData('SccpExtension');
-        foreach ($tmp_data as $value) {
-            $name_l = $value['name'];
-            if (isset($res[$name_l . $default_hint]) && !empty($res[$name_l . $default_hint])) {
-                $res[$name_l . $default_hint]['exten'] = $name_l;
-                $res[$name_l . $default_hint]['label'] = $value['label'];
-            } else {
-                // if not exist in system hints ..... ???????
-                $res[$name_l . $default_hint] = array('key' => $name_l . $default_hint, 'exten' => $name_l, 'label' => $value['label']);
+        if (is_array($tmp_data)) { // Защита от пустого ответа БД
+            foreach ($tmp_data as $value) {
+                $name_l = $value['name'];
+                if (isset($res[$name_l . $default_hint]) && !empty($res[$name_l . $default_hint])) {
+                    $res[$name_l . $default_hint]['exten'] = $name_l;
+                    $res[$name_l . $default_hint]['label'] = $value['label'];
+                } else {
+                    $res[$name_l . $default_hint] = array('key' => $name_l . $default_hint, 'exten' => $name_l, 'label' => $value['label']);
+                }
             }
         }
+
         if (!$sort) {
             return $res;
         }
 
-        foreach ($res as $key => $value) {
-            $data_sort[$value['exten']] = $key;
-        }
-        ksort($data_sort);
-        foreach ($data_sort as $key => $value) {
-            $res_sort[$value] = $res[$value];
+        // Инициализируем массивы ПЕРЕД циклами (решает проблему Argument #1 must be of type array)
+        $data_sort = array();
+        $res_sort = array();
+
+        if (!empty($res)) {
+            foreach ($res as $key => $value) {
+                if (isset($value['exten'])) {
+                    $data_sort[$value['exten']] = $key;
+                }
+            }
+            
+            if (!empty($data_sort)) {
+                ksort($data_sort);
+                foreach ($data_sort as $key => $value) {
+                    $res_sort[$value] = $res[$value];
+                }
+            }
         }
 
-        // Update info from sip DB
-        /* !TODO!: Update Hint info from sip DB ??? */
         return $res_sort;
     }
 }

@@ -201,6 +201,9 @@ class dbinterface
 
     function getDb_model_info($get = 'all', $format_list = 'all', $filter = array())
     {
+		 if (isset($filter['model']) && is_array($filter['model'])) {
+        $filter['model'] = reset($filter['model']);
+    }
         $sel_inf = '*, 0 as validate';
         if ($format_list === 'model') {
             $sel_inf = "model, vendor, dns, buttons, '-;-' as validate";

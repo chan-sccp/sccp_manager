@@ -60,12 +60,14 @@ class formcreate
             $res_n =  (string)$value->name;
             $res_name = $npref . $res_n;
             //if (!empty($fvalues[$res_n])) {
-            $value->value = $fvalues[$res_n]['data'];
+            $value->value = isset($fvalues[$res_n]['data']) ? $fvalues[$res_n]['data'] : '';
             if (!empty($fvalues[$res_n]['data'])) {
-                if (($sccp_defaults[$res_n]['systemdefault'] ?? '') != ($fvalues[$res_n]['data'] ?? '')) {
-                    $usingSysDefaults = false;
-                }
-            }
+    // Проверяем существование ключа $res_n в $sccp_defaults
+    $sys_def = isset($sccp_defaults[$res_n]['systemdefault']) ? $sccp_defaults[$res_n]['systemdefault'] : '';
+    if ($sys_def != $fvalues[$res_n]['data']) {
+        $usingSysDefaults = false;
+    }
+}
             if (empty($value->type)) {
                 $value->type = 'text';
             }
@@ -139,8 +141,8 @@ class formcreate
                             }
                             // Default to chan-sccp defaults, not xml defaults if reverting to defaults or empty
                             if ((empty($value->value)) || ($usingSysDefaults)) {
-                                $value->value = $sccp_defaults[$res_n]['systemdefault'];
-                            }
+    $value->value = isset($sccp_defaults[$res_n]['systemdefault']) ? $sccp_defaults[$res_n]['systemdefault'] : '';
+}
                             if (empty($value->type)) {
                                 $value->type = 'text';
                             }
@@ -752,7 +754,7 @@ foreach ($child->xpath('button') as $value) {
         if (empty($child->class)) {
             $child->class = 'form-control';
         }
-        switch ($child['type']) {
+switch ($child['type']) {
             case 'SDM':
                 $model_list = \FreePBX::Sccp_manager()->dbinterface->getDb_model_info('ciscophones', 'model');
                 $select_opt= $model_list;
@@ -765,10 +767,20 @@ foreach ($child->xpath('button') as $value) {
                 // Sccp extensions
                 $assignedExts = \FreePBX::Sccp_manager()->dbinterface->getSccpDeviceTableData('getAssignedExtensions');
                 $select_opt = \FreePBX::Sccp_manager()->dbinterface->getSccpDeviceTableData('SccpExtension');
-                foreach ($assignedExts as $name => $nameArr ) {
-                      $select_opt[$name]['label'] .= " -  in use";
+                if (is_array($assignedExts)) {
+                    foreach ($assignedExts as $name => $nameArr ) {
+                        // Проверяем, существует ли расширение в списке, прежде чем пометить его как "in use"
+                        if (isset($select_opt[$name])) {
+                            $select_opt[$name]['label'] .= " -  in use";
+                        }
+                    }
                 }
-                $child->default = $fvalues['defaultLine'];
+                $child->default = isset($fvalues['defaultLine']) ? $fvalues['defaultLine'] : '';
+                break;
+            case 'SDMF':
+                // Sip extensions
+                $select_opt = \FreePBX::Sccp_manager()->dbinterface->getSipTableData('extensionList');
+                $child->default = isset($fvalues['defaultLine']) ? $fvalues['defaultLine'] : '';
                 break;
             case 'SDMF':
                 // Sip extensions
@@ -824,22 +836,30 @@ foreach ($child->xpath('button') as $value) {
                         }
                     }
                     foreach ($select_opt as $data) {
-                        echo '<option value="' . $data[$fld] . '"';
-                        if ($key == $data[$fld]) {
-                            echo ' selected="selected"';
-                        }
-                        if (!empty($flk)) {
-                            echo ' data-id="'.$data[$flk].'"';
-                        }
-                        if (!empty($flkv)) {
-                            echo ' data-val="'.$data[$flkv].'"';
-                        }
-                        echo '>' . $data[$flv];
-                        if (!empty($flv2)) {
-                            echo ' / '.$data[$flv2];
-                        }
-                        echo '</option>';
-                    }
+    // Проверяем наличие основного ключа $fld
+    $val_fld = isset($data[$fld]) ? $data[$fld] : '';
+    
+    echo '<option value="' . $val_fld . '"';
+    if ($key == $val_fld) {
+        echo ' selected="selected"';
+    }
+    if (!empty($flk)) {
+        echo ' data-id="' . (isset($data[$flk]) ? $data[$flk] : '') . '"';
+    }
+    if (!empty($flkv)) {
+        echo ' data-val="' . (isset($data[$flkv]) ? $data[$flkv] : '') . '"';
+    }
+    
+    // Выводим название опции
+    echo '>' . (isset($data[$flv]) ? $data[$flv] : '---');
+    
+    // ВОТ ТУТ ПАДАЛО (buttons):
+    if (!empty($flv2) && isset($data[$flv2])) {
+        echo ' / ' . $data[$flv2];
+    }
+    
+    echo '</option>';
+}
 
                     ?>
                     </select>
