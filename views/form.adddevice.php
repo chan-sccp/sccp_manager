@@ -51,8 +51,15 @@ if (!empty($_REQUEST['id'])) {
                     }
                     $def_val[$key] = array("keyword" => $key, "data" => $val, "seq" => "99");
                     // Need to assign defaultLine as not set in the db.
-                    $def_val['defaultLine'] = $this->dbinterface->getSccpDeviceTableData('getDefaultLine', array('id' => $dev_id))['name'];
-                    break;
+$defaultLineData = $this->dbinterface->getSccpDeviceTableData('getDefaultLine', array('id' => $dev_id));
+if (is_array($defaultLineData) && isset($defaultLineData['name'])) {
+    $def_val['defaultLine'] = $defaultLineData['name'];
+} else {
+    // Если линия по умолчанию не найдена, устанавливаем значение по умолчанию, например, null или пустую строку.
+    // Это предотвратит ошибку и позволит дальнейшему коду продолжить выполнение.
+    $def_val['defaultLine'] = null; 
+}
+break;
             }
         }
     }

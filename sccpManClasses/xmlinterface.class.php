@@ -258,12 +258,17 @@ class xmlinterface
                                 //Now have an array of srst addresses - maybe empty
 
                                 foreach ($srst_addrs as $netKey => $netValue) {
-                                    $nodeName = "ipAddr{$netKey}";
-                                    $xnode->$nodeName = $netValue['ip'];
-                                    $nodeName = "port{$netKey}";
-                                    $xnode->$nodeName = $netValue['port'];
-                                }
-                                break;
+                                    // Добавлена проверка существования ключей 'ip' и 'port'
+                                    if (isset($netValue['ip']) && isset($netValue['port'])) {
+                                        $nodeName = "ipAddr{$netKey}";
+                                        $xnode->$nodeName = $netValue['ip'];
+                                        $nodeName = "port{$netKey}";
+                                        $xnode->$nodeName = $netValue['port'];
+                                    }
+                                } // <-- Добавьте закрывающую скобку для foreach, если ее нет
+
+                                break; // <-- Переместите break сюда
+                            case 'connectionmonitorduration':
                             case 'connectionmonitorduration':
                                 $xml_node->$dkey = strval(intval(intval($data_values['keepalive']) * 0.75));
                                 break;
