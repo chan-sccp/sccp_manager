@@ -82,6 +82,7 @@
 
 namespace FreePBX\modules;
 
+#[AllowDynamicProperties]
 class Sccp_manager extends \FreePBX_Helpers implements \BMO {
     /* Field Values for type  seq */
     private $pagedata = null;
@@ -93,53 +94,97 @@ class Sccp_manager extends \FreePBX_Helpers implements \BMO {
     private $val_null = 'NONE'; /// REPLACE to null Field
     public $sccp_model_list = array();
     private $cnf_wr = null;
+    /** @var object|null FreePBX config reader */
+    private $cnf_read = null;
     public $sccppath = array();
     public $sccpvalues = array();
     public $sccp_conf_init = array();
+    /** @var \SimpleXMLElement|false|null */
     public $xml_data;
     public $class_error; //error construct
     public $info_warning;
     public $sccpHelpInfo = array();
 
+    /** @var \FreePBX\FreePBX|null */
+    public $FreePBX = null;
+    /** @var \PDO|object */
+    public $db;
+    /** @var \FreePBX\modules\Sccp_manager\aminterface|null */
+    public $aminterface = null;
+    /** @var \FreePBX\modules\Sccp_manager\dbinterface|null */
+    public $dbinterface = null;
+    /** @var \FreePBX\modules\Sccp_manager\extconfigs|null */
+    public $extconfigs = null;
+    /** @var \FreePBX\modules\Sccp_manager\formcreate|null */
+    public $formcreate = null;
+    /** @var \FreePBX\modules\Sccp_manager\xmlinterface|null */
+    public $xmlinterface = null;
+
     // Move all non sccp_manager specific functions to traits
-    use \FreePBX\modules\Sccp_Manager\sccpManTraits\helperFunctions;
-    use \FreePBX\modules\Sccp_Manager\sccpManTraits\ajaxHelper;   // TODO should migrate this to child class
-    use \FreePBX\modules\Sccp_Manager\sccpManTraits\bmoFunctions;
+    use \FreePBX\modules\Sccp_manager\sccpManTraits\helperFunctions;
+    use \FreePBX\modules\Sccp_manager\sccpManTraits\ajaxHelper;   // TODO should migrate this to child class
+    use \FreePBX\modules\Sccp_manager\sccpManTraits\bmoFunctions;
 
     public function __construct($freepbx = null) {
-        if ($freepbx == null) {
-            throw new Exception("Not given a FreePBX Object");
-        }
-        $this->class_error = array();
-        $this->FreePBX = $freepbx;
-        $this->db = $freepbx->Database;
-        $this->cnf_wr = \FreePBX::WriteConfig();
-        $this->cnf_read = \FreePBX::LoadConfig();
-        $driverNamespace = "\\FreePBX\\Modules\\Sccp_manager";
-        if (class_exists($driverNamespace, false)) {
-            foreach (glob(__DIR__ . "/sccpManClasses/*.class.php") as $driver) {
-                if (preg_match("/\/([a-z1-9]*)\.class\.php$/i", $driver, $matches)) {
-                    $name = $matches[1];
-                    $class = $driverNamespace . "\\" . $name;
-                    if (!class_exists($class, false)) {
-                        include($driver);
-                    }
-                    if (class_exists($class, false)) {
-                        $this->$name = new $class($this);
-                    } else {
-                        throw new \Exception("Invalid Class inside in the include folder" . print_r($freepbx));
+        try {
+            if ($freepbx == null) {
+                throw new \Exception("Not given a FreePBX Object");
+            }
+            $this->class_error = array();
+            $this->FreePBX = $freepbx;
+            $this->db = $freepbx->Database;
+            $this->cnf_wr = \FreePBX::WriteConfig();
+            $this->cnf_read = \FreePBX::LoadConfig();
+            $driverNamespace = "\\FreePBX\\Modules\\Sccp_manager";
+            if (class_exists($driverNamespace, false)) {
+                foreach (glob(__DIR__ . "/sccpManClasses/*.class.php") as $driver) {
+                    if (preg_match("/\/([a-z1-9]*)\.class\.php$/i", $driver, $matches)) {
+                        $name = $matches[1];
+                        // Skip Sccp driver: it is loaded by core from Sccp.class.php.v433 only
+                        if (strcasecmp($name, 'Sccp') === 0) {
+                            continue;
+                        }
+                        $class = $driverNamespace . "\\" . $name;
+                        if (!class_exists($class, false)) {
+                            include($driver);
+                        }
+                        if (class_exists($class, false)) {
+                            $this->$name = new $class($this);
+                        } else {
+                            throw new \Exception("Invalid Class inside in the include folder" . print_r($freepbx));
+                        }
                     }
                 }
+            } else {
+                return;
             }
-        } else {
-            return;
-        }
 
-        $this->sccpvalues = $this->dbinterface->get_db_SccpSetting(); //Initialise core settings
-        $this->initializeSccpPath();  //Set required Paths
-        $this->updateTimeZone();   // Get timezone from FreePBX
-        //$this->findInstLangs();
-        $this->saveSccpSettings();
+            $this->sccpvalues = $this->dbinterface->get_db_SccpSetting(); //Initialise core settings
+            $this->initializeSccpPath();  //Set required Paths
+            $this->updateTimeZone();   // Get timezone from FreePBX
+            //$this->findInstLangs();
+            $this->saveSccpSettings();
+        } catch (\Throwable $e) {
+            $this->class_error = array('Sccp_manager load' => $e->getMessage() . ' in ' . $e->getFile() . ':' . $e->getLine());
+            if (function_exists('freepbx_log')) {
+                if (class_exists('\FreePBX') && method_exists('\FreePBX', 'Log')) {
+                    freepbx_log(\FreePBX::Log()->LOG_ERROR, 'Sccp_manager: ' . $e->getMessage(), $e->getFile(), $e->getLine());
+                } else {
+                    // Fallback to standard PHP error logging during installation
+                    error_log('Sccp_manager: ' . $e->getMessage() . ' in ' . $e->getFile() . ':' . $e->getLine());
+                }
+            }
+            throw $e;
+        }
+    }
+
+    /**
+     * Escape string for safe HTML output (XSS prevention).
+     * @param string $s
+     * @return string
+     */
+    public function escapeHtml($s) {
+        return htmlspecialchars((string) $s, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
     }
 
     /*
@@ -156,9 +201,12 @@ class Sccp_manager extends \FreePBX_Helpers implements \BMO {
         if (empty($this->sccpHelpInfo)) {
             $sysConfiguration = $this->aminterface->getSCCPConfigMetaData('general');
 
-            foreach ($sysConfiguration['Options'] as $key => $valueArray) {
-                foreach ($valueArray['Description'] as $descKey => $descValue) {
-                    $this->sccpHelpInfo[$valueArray['Name']] .= $descValue . '<br>';
+            foreach (($sysConfiguration['Options'] ?? []) as $key => $valueArray) {
+                foreach (($valueArray['Description'] ?? []) as $descKey => $descValue) {
+                    $helpKey = $valueArray['Name'] ?? '';
+                    if (!empty($helpKey)) {
+                        $this->sccpHelpInfo[$helpKey] = ($this->sccpHelpInfo[$helpKey] ?? '') . $descValue . '<br>';
+                    }
                 }
             }
             unset($sysConfiguration);
@@ -193,7 +241,7 @@ class Sccp_manager extends \FreePBX_Helpers implements \BMO {
         $this->sccpvalues['ntp_timezone'] = array('keyword' => 'ntp_timezone', 'seq'=>95, 'type' => 2, 'data' => $freepbxTZ);
         $TZdata = $this->extconfigs->getExtConfig('sccp_timezone', $freepbxTZ);
         if (!empty($TZdata)) {
-            $value = $TZdata['offset']/60;   // TODO: Is this correct (storing in hours not minutes)
+            $value = ($TZdata['offset'] ?? 0)/60;   // TODO: Is this correct (storing in hours not minutes)
             $this->sccpvalues['tzoffset'] = array('keyword' => 'tzoffset', 'seq'=>98, 'type' => 2, 'data' => $value);
         }
     }
@@ -205,7 +253,7 @@ class Sccp_manager extends \FreePBX_Helpers implements \BMO {
     public function settingsShowPage() {
         $this->checkTftpMapping();
         $request = $_REQUEST;
-        $action = !empty($request['action']) ? $request['action'] : '';
+        $action = !empty($request['action'] ?? '') ? ($request['action'] ?? '') : '';
 
         $this->pagedata = array(
             "general" => array(
@@ -247,7 +295,7 @@ class Sccp_manager extends \FreePBX_Helpers implements \BMO {
 
     public function infoServerShowPage() {
         $request = $_REQUEST;
-        $action = !empty($request['action']) ? $request['action'] : '';
+        $action = !empty($request['action'] ?? '') ? ($request['action'] ?? '') : '';
         $this->pagedata = array(
             "general" => array(
                 "name" => _("General SCCP Settings"),
@@ -260,8 +308,8 @@ class Sccp_manager extends \FreePBX_Helpers implements \BMO {
 
     public function advServerShowPage() {
         $request = $_REQUEST;
-        $action = !empty($request['action']) ? $request['action'] : '';
-        $inputform = !empty($request['tech_hardware']) ? $request['tech_hardware'] : '';
+        $action = !empty($request['action'] ?? '') ? ($request['action'] ?? '') : '';
+        $inputform = !empty($request['tech_hardware'] ?? '') ? ($request['tech_hardware'] ?? '') : '';
         switch ($inputform) {
             case 'dialplan':
                 $this->pagedata = array(
@@ -282,7 +330,7 @@ class Sccp_manager extends \FreePBX_Helpers implements \BMO {
                         "page" => 'views/advserver.keyset.php'
                     )
                 );
-                if ($this->sccpvalues['siptftp']['data'] == 'on') {
+                if (($this->sccpvalues['siptftp']['data'] ?? 'off') == 'on') {
                     $this->pagedata["sccpdialplan"] = array(
                         "name" => _("SIP Dial Plan information"),
                         "page" => 'views/advserver.dialtemplate.php'
@@ -297,8 +345,8 @@ class Sccp_manager extends \FreePBX_Helpers implements \BMO {
 
     public function phoneShowPage() {
         $request = $_REQUEST;
-        $action = !empty($request['action']) ? $request['action'] : '';
-        $inputform = !empty($request['tech_hardware']) ? $request['tech_hardware'] : '';
+        $action = !empty($request['action'] ?? '') ? ($request['action'] ?? '') : '';
+        $inputform = !empty($request['tech_hardware'] ?? '') ? ($request['tech_hardware'] ?? '') : '';
         switch ($inputform) {
             case "cisco":
                 $this->pagedata = array(
@@ -353,7 +401,7 @@ class Sccp_manager extends \FreePBX_Helpers implements \BMO {
                         "page" => 'views/hardware.phone.php'
                     )
                 );
-                if ($this->sccpvalues['siptftp']['data'] == 'on') {
+                if (($this->sccpvalues['siptftp']['data'] ?? 'off') == 'on') {
                     $this->pagedata["sipdevice"] = array(
                         "name" => _("SIP CISCO Phone"),
                         "page" => 'views/hardware.sphone.php'
@@ -368,8 +416,8 @@ class Sccp_manager extends \FreePBX_Helpers implements \BMO {
     public function processPageData() {
         foreach ($this->pagedata as &$page) {
             ob_start();
-            include($page['page']);
-            $page['content'] = ob_get_contents();
+            include($page['page'] ?? '');
+            $page['content'] = ob_get_contents() ?: '';
             ob_end_clean();
         }
     }
@@ -389,11 +437,18 @@ class Sccp_manager extends \FreePBX_Helpers implements \BMO {
         );
 
         // $lines_list = $this->dbinterface->getSccpDeviceTableData('SccpExtension');
-        $max_btn = (!empty($get_settings['buttonscount']) ? $get_settings['buttonscount'] : 60);
+        $max_btn = (!empty($get_settings['buttonscount'] ?? 0) ? ($get_settings['buttonscount'] ?? 60) : 60);
+
+        // If Default Line is set but first button is not, use Default Line as first line button so grid shows it
+        $defaultLine = $get_settings['sccp_hw_defaultLine'] ?? '';
+        if ($defaultLine !== '' && ($get_settings['button0_type'] ?? '') === '') {
+            $get_settings['button0_type'] = 'line';
+            $get_settings['button0_line'] = $defaultLine;
+        }
 
         for ($it = 0; $it < $max_btn; $it++) {
-            if (!empty($get_settings["button${it}_type"])) {
-                $btn_t = $get_settings["button${it}_type"];
+            if (!empty($get_settings["button{$it}_type"] ?? '')) {
+                $btn_t = $get_settings["button{$it}_type"] ?? '';
                 $btn_n = '';
                 $btn_opt = '';
                 if ($it == 0) {
@@ -401,13 +456,13 @@ class Sccp_manager extends \FreePBX_Helpers implements \BMO {
                 }
                 switch ($btn_t) {
                     case 'feature':
-                        $btn_f = $get_settings["button${it}_feature"];
+                        $btn_f = $get_settings["button{$it}_feature"] ?? '';
                         // $btn_opt = (empty($get_settings['button' . $it . '_fvalue'])) ? '' : $get_settings['button' . $it . '_fvalue'];
-                        $btn_n = (empty($get_settings["button${it}_flabel"])) ? $def_feature[$btn_f]['name'] : $get_settings["button${it}_flabel"];
+                        $btn_n = (empty($get_settings["button{$it}_flabel"] ?? '')) ? ($def_feature[$btn_f]['name'] ?? '') : ($get_settings["button{$it}_flabel"] ?? '');
                         $btn_opt = $btn_f;
-                        if (!empty($def_feature[$btn_f]['value'])) {
+                        if (!empty($def_feature[$btn_f]['value'] ?? '')) {
                             if (empty($get_settings['button' . $it . '_fvalue'])) {
-                                $btn_opt .= ',' . $def_feature[$btn_f]['value'];
+                                $btn_opt .= ',' . ($def_feature[$btn_f]['value'] ?? '');
                             } else {
                                 $btn_opt .= ',' . $get_settings['button' . $it . '_fvalue'];
                             }
@@ -421,46 +476,46 @@ class Sccp_manager extends \FreePBX_Helpers implements \BMO {
                         break;
                     case 'monitor':
                         $btn_t = 'speeddial';
-                        $btn_opt = (string) $get_settings["button${it}_line"];
+                        $btn_opt = (string) ($get_settings["button{$it}_line"] ?? '');
                         $db_res = $this->dbinterface->getSccpDeviceTableData('SccpExtension', array('name' => $btn_opt));
-                        $btn_n = $db_res[0]['label'];
-                        $btn_opt .= ',' . $btn_opt . $this->hint_context['default'];
+                        $btn_n = (is_array($db_res) && isset($db_res[0]['label'])) ? $db_res[0]['label'] : $btn_opt;
+                        $btn_opt .= ',' . $btn_opt . ($this->hint_context['default'] ?? '@ext-local');
                         break;
                     case 'speeddial':
-                        if (!empty($get_settings["button${it}_input"])) {
-                            $btn_n = $get_settings["button${it}_input"];
+                        if (!empty($get_settings["button{$it}_input"] ?? '')) {
+                            $btn_n = $get_settings["button{$it}_input"] ?? '';
                         }
-                        if (!empty($get_settings["button${it}_phone"])) {
-                            $btn_opt = $get_settings["button${it}_phone"];
+                        if (!empty($get_settings["button{$it}_phone"] ?? '')) {
+                            $btn_opt = $get_settings["button{$it}_phone"] ?? '';
                             if (empty($btn_n)) {
                                 $btn_n = $btn_opt;
                             }
                         }
 
-                        if (!empty($get_settings["button${it}_hint"])) {
-                            if ($get_settings["button${it}_hint"] == "hint") {
+                        if (!empty($get_settings["button{$it}_hint"] ?? '')) {
+                            if (($get_settings["button{$it}_hint"] ?? '') == "hint") {
                                 if (empty($btn_n)) {
                                     $btn_t = 'line';
-                                    $btn_n = $get_settings["button${it}_hline"] . '!silent';
+                                    $btn_n = ($get_settings["button{$it}_hline"] ?? '') . '!silent';
                                     $btn_opt = '';
                                 } else {
                                     // $btn_opt .= ',' . $get_settings['button' . $it . '_hline'] . $this->hint_context['default'];
-                                    $btn_opt .= ',' . $get_settings["button${it}_hline"];
+                                    $btn_opt .= ',' . ($get_settings["button{$it}_hline"] ?? '');
                                 }
                             }
                         }
                         break;
                     case 'adv.line':
                         $btn_t = 'line';
-                        $btn_n = (string) $get_settings["button${it}_line"];
-                        $btn_n .= '@' . (string) $get_settings["button${it}_advline"];
-                        $btn_opt = (string) $get_settings["button${it}_advopt"];
+                        $btn_n = (string) ($get_settings["button{$it}_line"] ?? '');
+                        $btn_n .= '@' . (string) ($get_settings["button{$it}_advline"] ?? '');
+                        $btn_opt = (string) ($get_settings["button{$it}_advopt"] ?? '');
 
                         break;
                     case 'line':
                     case 'silent':
-                        if (isset($get_settings["button${it}_line"])) {
-                            $btn_n = (string) $get_settings["button${it}_line"];
+                        if (isset($get_settings["button{$it}_line"])) {
+                            $btn_n = (string) ($get_settings["button{$it}_line"] ?? '');
                             if ($it > 0) {
                                 if ($btn_t == 'silent') {
                                     $btn_n .= '!silent';
@@ -497,7 +552,7 @@ class Sccp_manager extends \FreePBX_Helpers implements \BMO {
         $save_buttons = $this->getPhoneButtons($get_settings, $name_dev, 'sccpline');
 
         foreach ($db_field as $data) {
-            $key = (string) $data['Field'];
+            $key = (string) ($data['Field'] ?? '');
             $value = "";
             switch ($key) {
                 case 'name':
@@ -563,10 +618,10 @@ class Sccp_manager extends \FreePBX_Helpers implements \BMO {
         $allSupported = array();
         $sccpCodec = array_fill_keys(array('alaw', 'ulaw', 'g722', 'g723', 'g726', 'g729', 'gsm', 'h264', 'h263', 'h261'),0);
         // First see if have any site defaults
-        $val = $this->sccpvalues['allow']['data'];
+        $val = $this->sccpvalues['allow']['data'] ?? '';
         if (empty($val)) {
             // No site defaults so return chan-sccp defaults
-            $val = $this->sccpvalues['allow']['systemdefault'];
+            $val = $this->sccpvalues['allow']['systemdefault'] ?? '';
         }
         $siteCodecs = array_fill_keys(explode(';',$val), 1);
         switch ($type) {
@@ -609,22 +664,31 @@ class Sccp_manager extends \FreePBX_Helpers implements \BMO {
         $result = array();
 
         if (!file_exists("{$this->sccppath['tftp_path']}/masterFilesStructure.xml")) {
-            if (!$this->getFileListFromProvisioner($this->sccpvalues['tftp_path']['data'])) {
+            if (!$this->getFileListFromProvisioner($this->sccpvalues['tftp_path']['data'] ?? '/tftpboot')) {
                 // File does not exist and cannot get from internet.
                 return $result;
             };
         }
-        $tftpBootXml = simplexml_load_file("{$this->sccppath['tftp_path']}/masterFilesStructure.xml");
+        $tftpBootXml = @simplexml_load_file("{$this->sccppath['tftp_path']}/masterFilesStructure.xml");
+        if ($tftpBootXml === false) {
+            $bundled = dirname(__DIR__) . '/contrib/masterFilesStructure.xml';
+            if (is_readable($bundled)) {
+                $tftpBootXml = @simplexml_load_file($bundled);
+            }
+        }
 
         foreach (array('languages', 'countries') as $pack) {
+            $result[$pack] = array('available' => array(), 'have' => array());
             switch ($pack) {
                 case 'languages':
                     if (!empty($this->sccppath['tftp_lang_path'])) {
                         $searchDir = $this->sccppath['tftp_lang_path'];
                     }
-                    $simpleXmlArr = $tftpBootXml->xpath("//Directory[@name='languages']//DirectoryPath[contains(.,'languages/')]");
-                    array_shift($simpleXmlArr); // First element is the parent directory
-                    foreach ($simpleXmlArr as $rowIn) {
+                    $simpleXmlArr = $tftpBootXml ? $tftpBootXml->xpath("//Directory[@name='languages']//DirectoryPath[contains(.,'languages/')]") : array();
+                    if (is_array($simpleXmlArr) && !empty($simpleXmlArr)) {
+                        array_shift($simpleXmlArr); // First element is the parent directory
+                    }
+                    foreach (is_array($simpleXmlArr) ? $simpleXmlArr : array() as $rowIn) {
                         $tmpArr = explode('/',(string)$rowIn);
                         array_pop($tmpArr);   //last element is empty
                         $result[$pack]['available'][] = array_pop($tmpArr);
@@ -635,9 +699,11 @@ class Sccp_manager extends \FreePBX_Helpers implements \BMO {
                     if (!empty($this->sccppath["tftp_countries_path"])) {
                         $searchDir = $this->sccppath['tftp_countries_path'];
                     }
-                    $simpleXmlArr = $tftpBootXml->xpath("//Directory[@name='countries']//DirectoryPath[contains(.,'countries/')]");
-                    array_shift($simpleXmlArr); // First element is the parent directory
-                    foreach ($simpleXmlArr as $rowIn) {
+                    $simpleXmlArr = $tftpBootXml ? $tftpBootXml->xpath("//Directory[@name='countries']//DirectoryPath[contains(.,'countries/')]") : array();
+                    if (is_array($simpleXmlArr) && !empty($simpleXmlArr)) {
+                        array_shift($simpleXmlArr); // First element is the parent directory
+                    }
+                    foreach (is_array($simpleXmlArr) ? $simpleXmlArr : array() as $rowIn) {
                         $tmpArr = explode('/',(string)$rowIn);
                         array_pop($tmpArr);   //last element is empty
                         $result[$pack]['available'][] = array_pop($tmpArr);
@@ -646,11 +712,13 @@ class Sccp_manager extends \FreePBX_Helpers implements \BMO {
                     break;
             }
 
-            foreach (array_diff(scandir($searchDir),array('.', '..')) as $subDir) {
-                if (is_dir($searchDir . DIRECTORY_SEPARATOR . $subDir)) {
-                    $filename = $searchDir . DIRECTORY_SEPARATOR . $subDir . DIRECTORY_SEPARATOR . $fileToFind;
-                    if (file_exists($filename)) {
-                        $result[$pack]['have'][] = $subDir;
+            if ($searchDir !== '/' && is_dir($searchDir)) {
+                foreach (array_diff(scandir($searchDir), array('.', '..')) as $subDir) {
+                    if (is_dir($searchDir . DIRECTORY_SEPARATOR . $subDir)) {
+                        $filename = $searchDir . DIRECTORY_SEPARATOR . $subDir . DIRECTORY_SEPARATOR . $fileToFind;
+                        if (file_exists($filename)) {
+                            $result[$pack]['have'][] = $subDir;
+                        }
                     }
                 }
             }
@@ -666,7 +734,7 @@ class Sccp_manager extends \FreePBX_Helpers implements \BMO {
     private function initializeTFtpLanguagePath() {
         //$dir = $this->sccppath["tftp_lang_path"];
         foreach ($this->extconfigs->getExtConfig('sccp_lang') as $langKey => $langValueArr) {
-            $localeDir = $this->sccppath["tftp_lang_path"] . DIRECTORY_SEPARATOR . $langValueArr['locale'];
+            $localeDir = $this->sccppath["tftp_lang_path"] . DIRECTORY_SEPARATOR . ($langValueArr['locale'] ?? '');
             if (!is_dir($localeDir)) {
                 if (!mkdir($localeDir, 0755, true)) {
                     die("Error creating $localeDir directory");
@@ -680,16 +748,26 @@ class Sccp_manager extends \FreePBX_Helpers implements \BMO {
      */
 
     function initializeSccpPath() {
+        $tftpBase = $this->sccpvalues['tftp_path']['data'] ?? '/tftpboot';
+        if ($tftpBase === '' || $tftpBase === null) {
+            $tftpBase = '/tftpboot';
+        }
+        $tftpBase = rtrim($tftpBase, '/');
+        $nonEmpty = function ($key, $sub) use ($tftpBase) {
+            $v = $this->sccpvalues[$key]['data'] ?? '';
+            return ($v !== '' && $v !== null) ? $v : ($tftpBase . $sub);
+        };
         $this->sccppath = array(
-                    'asterisk' => $this->sccpvalues['asterisk_etc_path']['data'],
-                    'tftp_path' => $this->sccpvalues['tftp_path']['data'],
-                    'tftp_templates_path' => $this->sccpvalues['tftp_templates_path']['data'],
-                    'tftp_store_path' => $this->sccpvalues['tftp_store_path']['data'],
-                    'tftp_lang_path' => $this->sccpvalues['tftp_lang_path']['data'],
-                    'tftp_firmware_path' => $this->sccpvalues['tftp_firmware_path']['data'],
-                    'tftp_dialplan_path' => $this->sccpvalues['tftp_dialplan_path']['data'],
-                    'tftp_softkey_path' => $this->sccpvalues['tftp_softkey_path']['data'],
-                    'tftp_countries_path' => $this->sccpvalues['tftp_countries_path']['data']
+                    'asterisk' => $this->sccpvalues['asterisk_etc_path']['data'] ?? '/etc/asterisk',
+                    'tftp_path' => $tftpBase,
+                    'tftp_templates_path' => $nonEmpty('tftp_templates_path', '/templates'),
+                    'tftp_store_path' => $nonEmpty('tftp_store_path', '/settings'),
+                    'tftp_lang_path' => $nonEmpty('tftp_lang_path', '/locales'),
+                    'tftp_firmware_path' => $nonEmpty('tftp_firmware_path', '/firmware'),
+                    'tftp_dialplan_path' => $nonEmpty('tftp_dialplan_path', '/dialplan'),
+                    'tftp_softkey_path' => $nonEmpty('tftp_softkey_path', '/softkey'),
+                    'tftp_ringtones_path' => $nonEmpty('tftp_ringtones_path', '/ringtones'),
+                    'tftp_countries_path' => $nonEmpty('tftp_countries_path', '/locales/countries')
                   );
 
         // initialise $sccp_conf_init
@@ -697,7 +775,7 @@ class Sccp_manager extends \FreePBX_Helpers implements \BMO {
 
         $hint = $this->aminterface->core_list_hints();
         foreach ($hint as $key => $value) {
-            if ($this->hint_context['default'] != $value) {
+            if (($this->hint_context['default'] ?? '@ext-local') != $value) {
                 $this->hint_context[$key] = $value;
             }
         }
@@ -728,9 +806,9 @@ class Sccp_manager extends \FreePBX_Helpers implements \BMO {
     }
 
     function getDialPlan($get_file) {
+        $res = array();
         $file = $this->sccppath["tftp_dialplan_path"] . '/' . $get_file . '.xml';
         if (file_exists($file)) {
-
             $fileContents = file_get_contents($file);
             $fileContents = str_replace(array("\n", "\r", "\t"), '', $fileContents);
             $fileContents = trim(str_replace('"', "'", $fileContents));
@@ -741,6 +819,7 @@ class Sccp_manager extends \FreePBX_Helpers implements \BMO {
     }
 
     function deleteDialPlan($get_file) {
+        $res = false;
         $file = $this->sccppath["tftp_dialplan_path"] . '/' . $get_file . '.xml';
         if (file_exists($file)) {
             $res = unlink($file);
@@ -764,7 +843,7 @@ class Sccp_manager extends \FreePBX_Helpers implements \BMO {
         $button_list = array();
         if (!empty($hw_list)) {
             foreach ($hw_list as $value) {
-                $button_tmp = (array)$this->dbinterface->getSccpDeviceTableData("get_sccpdevice_buttons", array('buttontype' => 'speeddial', 'id' => $value['name']));
+                $button_tmp = (array)$this->dbinterface->getSccpDeviceTableData("get_sccpdevice_buttons", array('buttontype' => 'speeddial', 'id' => ($value['name'] ?? '')));
                 $button_list = array_merge($button_list, $button_tmp);
             }
         } else {
@@ -776,11 +855,11 @@ class Sccp_manager extends \FreePBX_Helpers implements \BMO {
         $copy_fld = array('ref', 'reftype', 'instance', 'buttontype', 'options');
         $extList = $extList = $this->dbinterface->get_db_SccpTableByID("SccpExtension", array(), 'name');
         foreach ($button_list as $value) {
-            $btn_opt = explode(',', $value['options']);
-            $btn_id = $btn_opt[0];
+            $btn_opt = explode(',', $value['options'] ?? '');
+            $btn_id = $btn_opt[0] ?? '';
             if (!empty($extList[$btn_id])) {
-                if ($extList[$btn_id]['label'] != $value['name']) {
-                    $btn_data['name'] = $extList[$btn_id]['label'];
+                if (($extList[$btn_id]['label'] ?? '') != ($value['name'] ?? '')) {
+                    $btn_data['name'] = $extList[$btn_id]['label'] ?? '';
                     foreach ($copy_fld as $ckey) {
                         $btn_data[$ckey] = $value[$ckey];
                     }
@@ -816,7 +895,7 @@ class Sccp_manager extends \FreePBX_Helpers implements \BMO {
     function createDefaultSccpXml() {
         $data_value = array();
         foreach ($this->sccpvalues as $key => $value) {
-            $data_value[$key] = $value['data'];
+            $data_value[$key] = $value['data'] ?? '';
         }
         $data_value['server_if_list'] = $this->getIpInformation('ip4');
         $model_information = $this->getSccpModelInformation($get = "enabled", $validate = false); // Get Active
@@ -843,8 +922,8 @@ class Sccp_manager extends \FreePBX_Helpers implements \BMO {
 
         $dev_config = $this->dbinterface->getSccpDeviceTableData("get_sccpdevice_byid", array('id' => $dev_id));
         // Support Cisco Sip Device
-        if (!empty($dev_config['type'])) {
-            if (strpos($dev_config['type'], 'sip') !== false) {
+        if (!empty($dev_config['type'] ?? '')) {
+            if (strpos(($dev_config['type'] ?? ''), 'sip') !== false) {
                 $sccp_native = false;
                 $tmp_bind = $this->getSipConfig();
                 $dev_ext_config = $this->dbinterface->getSccpDeviceTableData("SccpDevice", array('name' => $dev_id, 'fields' => 'sip_ext'));
@@ -854,15 +933,15 @@ class Sccp_manager extends \FreePBX_Helpers implements \BMO {
                     return false;
                 }
                 $data_value = array_merge($data_value, $dev_ext_config);
-                $data_tmp = explode(';', $dev_ext_config['sip_lines']);
+                $data_tmp = explode(';', $dev_ext_config['sip_lines'] ?? '');
                 $data_value['sbind'] = array();
                 foreach ($data_tmp as $value) {
                     $tmp_line = explode(',', $value);
                     switch ($tmp_line[0]) {
                         case 'line':
                             $dev_line_data = $this->dbinterface->getSipTableData('DeviceById', $tmp_line[1]);
-                            $f_linetype = ($dev_line_data['sipdriver'] == 'chan_sip') ? 'sip' : 'pjsip';
-                            $dev_line_data['sbind'] = $tmp_bind[$f_linetype];
+                            $f_linetype = (($dev_line_data['sipdriver'] ?? '') == 'chan_sip') ? 'sip' : 'pjsip';
+                            $dev_line_data['sbind'] = $tmp_bind[$f_linetype] ?? array();
                             if ((!$this->array_key_exists_recursive('udp', $tmp_bind[$f_linetype])) && (!$this->array_key_exists_recursive('tcp', $tmp_bind[$f_linetype]))) {
                                 die_freepbx(_("SIP server configuration error ! Neither UDP nor TCP protocol enabled"));
                                 return false;
@@ -871,7 +950,7 @@ class Sccp_manager extends \FreePBX_Helpers implements \BMO {
                                 $data_value['siplines'][] = $dev_line_data;
                             }
                             if ($tmp_line[2] == 'default') {
-                                $data_value['sbind'] = $tmp_bind[$f_linetype];
+                                $data_value['sbind'] = $tmp_bind[$f_linetype] ?? array();
                             }
                             break;
                         case 'speeddial':
@@ -885,7 +964,7 @@ class Sccp_manager extends \FreePBX_Helpers implements \BMO {
             }
         }
         foreach ($this->sccpvalues as $key => $value) {
-            $data_value[$key] = $value['data'];
+            $data_value[$key] = $value['data'] ?? '';
         }
         //Get Cisco Code only Old Device
         $data_value['ntp_timezone_id'] = $this->extconfigs->getExtConfig('sccp_timezone', $data_value['ntp_timezone']); // Old Cisco Device
@@ -893,13 +972,17 @@ class Sccp_manager extends \FreePBX_Helpers implements \BMO {
         // $data_value['ntp_timezone_id'] = // SPA Cisco Device !
         $data_value['server_if_list'] = $this->getIpInformation('ip4');
         $dev_config = array_merge($dev_config, $this->sccppath);
+        $tftpRoot = rtrim($this->sccppath['tftp_path'] ?? '', '/');
+        if (($dev_config['tftp_store_path'] ?? '') === '' && $tftpRoot !== '') {
+            $dev_config['tftp_store_path'] = $tftpRoot . '/settings';
+        }
         $dev_config['tftp_firmware'] = '';
         $dev_config['addon_info'] = array();
-        if (!empty($dev_config['addon'])) {
-            $hw_addon = explode(',', $dev_config['addon']);
+        if (!empty($dev_config['addon'] ?? '')) {
+            $hw_addon = explode(',', ($dev_config['addon'] ?? ''));
             foreach ($hw_addon as $key) {
                 $hw_data = $this->getSccpModelInformation('byid', false, "all", array('model' => $key));
-                $dev_config['addon_info'][$key] = $hw_data[0]['loadimage'];
+                $dev_config['addon_info'][$key] = $hw_data[0]['loadimage'] ?? '';
             }
         }
 
@@ -940,8 +1023,8 @@ class Sccp_manager extends \FreePBX_Helpers implements \BMO {
         $backup_ext = array('.conf', '_additional.conf', '_custom.conf');
         $backup_info = $this->sccppath["tftp_path"] . '/sccp_dir.info';
 
-        $result = $this->dbinterface->dump_sccp_tables($this->sccppath["tftp_path"], $amp_conf['AMPDBNAME'], $amp_conf['AMPDBUSER'], $amp_conf['AMPDBPASS']);
-        $dir_info['asterisk'] = $this->findAllFiles($amp_conf['ASTETCDIR']);
+        $result = $this->dbinterface->dump_sccp_tables($this->sccppath["tftp_path"], ($amp_conf['AMPDBNAME'] ?? ''), ($amp_conf['AMPDBUSER'] ?? ''), ($amp_conf['AMPDBPASS'] ?? ''));
+        $dir_info['asterisk'] = $this->findAllFiles($amp_conf['ASTETCDIR'] ?? '/etc/asterisk');
         $dir_info['tftpdir'] = $this->findAllFiles($this->sccppath["tftp_path"]);
         $dir_info['driver'] = $this->FreePBX->Core->getAllDriversInfo();
         $dir_info['core'] = $this->aminterface->getSCCPVersion();
@@ -955,10 +1038,10 @@ class Sccp_manager extends \FreePBX_Helpers implements \BMO {
         fwrite($fh, $dir_str);
         fwrite($fh, json_encode($dir_info));
         $dir_str = "\r\n\r\nBegin TEXT data ------------\r\n";
-        foreach ($dir_info['asterisk'] as $data) {
+        foreach (($dir_info['asterisk'] ?? []) as $data) {
             $dir_str .= $data . "\r\n";
         }
-        foreach ($dir_info['tftpdir'] as $data) {
+        foreach (($dir_info['tftpdir'] ?? []) as $data) {
             $dir_str .= $data . "\r\n";
         }
         fputs($fh, $dir_str);
@@ -985,9 +1068,17 @@ class Sccp_manager extends \FreePBX_Helpers implements \BMO {
 
     function getSccpModelInformation($get = "all", $validate = false, $format_list = "all", $filter = array()) {
         $file_ext = array('.loads', '.sbn', '.bin', '.zup', '.sbin', '.SBN', '.LOADS');
-        $dir = $this->sccppath['tftp_firmware_path'];
+        $tftpRoot = rtrim($this->sccppath['tftp_path'] ?? '', '/');
+        $dir = $this->sccppath['tftp_firmware_path'] ?? '';
+        if ($dir === '' && $tftpRoot !== '') {
+            $dir = $tftpRoot . '/firmware';
+        }
+        $templatesPath = $this->sccppath['tftp_templates_path'] ?? '';
+        if ($templatesPath === '' && $tftpRoot !== '') {
+            $templatesPath = $tftpRoot . '/templates';
+        }
 
-        $search_mode = $this->sccpvalues['tftp_rewrite']['data'];
+        $search_mode = $this->sccpvalues['tftp_rewrite']['data'] ?? 'off';
         switch ($search_mode) {
             case 'pro':
             case 'on':
@@ -995,73 +1086,128 @@ class Sccp_manager extends \FreePBX_Helpers implements \BMO {
                 $dir_list = $this->findAllFiles($dir, $file_ext, 'fileBaseName');
                 break;
             case 'off':
-            default: // Place in root TFTP dir
+            default:
                 $dir_list = $this->findAllFiles($dir, $file_ext, 'dirFileBaseName');
                 break;
         }
         $modelList = $this->dbinterface->getDb_model_info($get, $format_list, $filter);
         if ($validate) {
             foreach ($modelList as &$raw_settings) {
-                if (!empty($raw_settings['loadimage'])) {
+                if (!empty($raw_settings['loadimage'] ?? '')) {
                     $raw_settings['validate'] = 'no;';
+                    $loadimage = $raw_settings['loadimage'];
+                    $model = $raw_settings['model'] ?? '';
+                    // DB may store without extension (e.g. SCCP75.9-4-2SR3-1S); files on disk have .loads
+                    $loadimageVariants = array($loadimage);
+                    if (!preg_match('/\.(loads|sbn|bin|zup|sbin)$/i', $loadimage)) {
+                        $loadimageVariants[] = $loadimage . '.loads';
+                    }
+                    $firmwareFound = false;
                     switch ($search_mode) {
                         case 'pro':
                         case 'on':
                         case 'internal':
-                            if (in_array($raw_settings['loadimage'], $dir_list, true)) {
-                                $raw_settings['validate'] = 'yes;';
+                            $baseName = pathinfo($loadimage, PATHINFO_FILENAME);
+                            if (in_array($baseName, $dir_list, true) || in_array($loadimage, $dir_list, true)) {
+                                $firmwareFound = true;
+                            }
+                                if (!$firmwareFound && $dir !== '') {
+                                foreach ($loadimageVariants as $tryName) {
+                                    if (file_exists($dir . '/' . $tryName) || ($model !== '' && file_exists($dir . '/' . $model . '/' . $tryName))) {
+                                        $firmwareFound = true;
+                                        break;
+                                    }
+                                }
                             }
                             break;
                         case 'internal2':
                             break;
                         case 'off':
-                        default: // Place in root TFTP dir
-                            if (in_array("{$dir}/{$raw_settings['loadimage']}", $dir_list, true)) {
-                                $raw_settings['validate'] = 'yes;';
+                        default:
+                            if ($dir !== '') {
+                                foreach ($loadimageVariants as $tryName) {
+                                    if (file_exists($dir . '/' . $tryName) || ($model !== '' && file_exists($dir . '/' . $model . '/' . $tryName))) {
+                                        $firmwareFound = true;
+                                        break;
+                                    }
+                                }
+                                if (!$firmwareFound && !empty($dir_list)) {
+                                    $noExt = pathinfo($loadimage, PATHINFO_FILENAME);
+                                    foreach ($dir_list as $entry) {
+                                        if (str_ends_with($entry, '/' . $noExt) || str_ends_with($entry, '/' . $noExt . '.loads')) {
+                                            $firmwareFound = true;
+                                            break;
+                                        }
+                                    }
+                                }
                             }
                             break;
+                    }
+                    // Fallback: check under tftp_path/firmware (e.g. /tftpboot/firmware) if configured paths missed
+                    if (!$firmwareFound && $tftpRoot !== '' && $dir !== $tftpRoot . '/firmware') {
+                        $fallbackDir = $tftpRoot . '/firmware';
+                        foreach ($loadimageVariants as $tryName) {
+                            if (file_exists($fallbackDir . '/' . $tryName) || ($model !== '' && file_exists($fallbackDir . '/' . $model . '/' . $tryName))) {
+                                $firmwareFound = true;
+                                break;
+                            }
+                        }
+                    }
+                    if ($firmwareFound) {
+                        $raw_settings['validate'] = 'yes;';
                     }
                 } else {
                     $raw_settings['validate'] = '-;';
                 }
-                if (!empty($raw_settings['nametemplate'])) {
-                    $file = $this->sccppath['tftp_templates_path'] . '/' . $raw_settings['nametemplate'];
-                    if (file_exists($file)) {
-                        $raw_settings['validate'] .= 'yes';
-                    } else {
-                        $raw_settings['validate'] .= 'no';
+                if (!empty($raw_settings['nametemplate'] ?? '')) {
+                    $templateFile = $raw_settings['nametemplate'];
+                    $file = ($templatesPath !== '') ? ($templatesPath . '/' . $templateFile) : '';
+                    $templateFound = ($file !== '' && file_exists($file));
+                    if (!$templateFound && $tftpRoot !== '') {
+                        $file = $tftpRoot . '/templates/' . $templateFile;
+                        $templateFound = file_exists($file);
                     }
+                    $raw_settings['validate'] .= $templateFound ? 'yes' : 'no';
                 } else {
                     $raw_settings['validate'] .= '-';
                 }
             }
         }
-        unset($raw_settings);   // passed as reference so must unset.
+        unset($raw_settings);
         return $modelList;
     }
 
     function getHintInformation($sort = true, $filter = array()) {
         $res = array();
         $default_hint = '@ext-local';
+        $data_sort = array();
+        $res_sort = array();
 
         if (empty($res)) {
             // Old Req get all hints
             $tmp_data = $this->aminterface->core_list_all_hints();
-            foreach ($tmp_data as $value) {
-                $res[$value] = array('key' => $value, 'exten' => $this->before('@', $value), 'label' => $value);
+            if (is_array($tmp_data)) {
+                foreach ($tmp_data as $value) {
+                    $res[$value] = array('key' => $value, 'exten' => $this->before('@', $value), 'label' => $value);
+                }
             }
         }
 
         // Update info from sccp_db
         $tmp_data = $this->dbinterface->getSccpDeviceTableData('SccpExtension');
-        foreach ($tmp_data as $value) {
-            $name_l = $value['name'];
-            if (!empty($res[$name_l . $default_hint])) {
-                $res[$name_l . $default_hint]['exten'] = $name_l;
-                $res[$name_l . $default_hint]['label'] = $value['label'];
-            } else {
-                // if not exist in system hints ..... ???????
-                $res[$name_l . $default_hint] = array('key' => $name_l . $default_hint, 'exten' => $name_l, 'label' => $value['label']);
+        if (is_array($tmp_data)) {
+            foreach ($tmp_data as $value) {
+                $name_l = $value['name'] ?? '';
+                if ($name_l === '') {
+                    continue;
+                }
+                $label = $value['label'] ?? $name_l;
+                if (!empty($res[$name_l . $default_hint])) {
+                    $res[$name_l . $default_hint]['exten'] = $name_l;
+                    $res[$name_l . $default_hint]['label'] = $label;
+                } else {
+                    $res[$name_l . $default_hint] = array('key' => $name_l . $default_hint, 'exten' => $name_l, 'label' => $label);
+                }
             }
         }
         if (!$sort) {
@@ -1069,7 +1215,7 @@ class Sccp_manager extends \FreePBX_Helpers implements \BMO {
         }
 
         foreach ($res as $key => $value) {
-            $data_sort[$value['exten']] = $key;
+            $data_sort[$value['exten'] ?? ''] = $key;
         }
         ksort($data_sort);
         foreach ($data_sort as $key => $value) {

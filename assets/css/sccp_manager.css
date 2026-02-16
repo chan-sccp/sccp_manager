@@ -16,3 +16,57 @@ and open the template in the editor.
     min-height: 10px;
     padding: 1px 1px;
 }
+
+/* Row coloring by status: whole row light green/red (like channels table) */
+.ext-list-sccp tbody tr.sccp-row-ok,
+.ext-list-sccp tbody tr.sccp-row-ok td,
+.ext-list tbody tr.sccp-row-ok,
+.ext-list tbody tr.sccp-row-ok td {
+    background-color: #d4edda !important;
+    color: #155724;
+}
+.ext-list-sccp tbody tr.sccp-row-off,
+.ext-list-sccp tbody tr.sccp-row-off td,
+.ext-list tbody tr.sccp-row-off,
+.ext-list tbody tr.sccp-row-off td {
+    background-color: #f8d7da !important;
+    color: #721c24;
+}
+
+/* Status cell: icon + text, green or red */
+.sccp-status-ok,
+.sccp-status-ok.fa {
+    color: #155724 !important;
+}
+.sccp-status-off,
+.sccp-status-off.fa {
+    color: #721c24 !important;
+}
+.sccp-status-ok,
+.sccp-status-off {
+    display: inline;
+    font-weight: 500;
+}
+.sccp-status-ok .fa,
+.sccp-status-off .fa {
+    margin-right: 4px;
+}
+
+/* Table header and borders like reference (light teal header, green borders) */
+.ext-list-sccp thead th,
+.ext-list thead th {
+    background-color: #D1E6E6 !important;
+    color: #000;
+    font-weight: bold;
+    border-color: #93B8B8 !important;
+}
+.ext-list-sccp,
+.ext-list {
+    border: 1px solid #93B8B8;
+}
+.ext-list-sccp td,
+.ext-list-sccp th,
+.ext-list td,
+.ext-list th {
+    border-color: #93B8B8 !important;
+}

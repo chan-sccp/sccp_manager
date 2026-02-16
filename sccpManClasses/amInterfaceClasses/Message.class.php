@@ -135,29 +135,30 @@ abstract class Message
         }
     }
 
-    protected function sanitizeInput($value, $prefered_type = '')
+    protected function sanitizeInput($value, $preferred_type = '')
     {
-        if ($prefered_type == '') {
+        if ($preferred_type == '') {
             if (!isset($value) || $value === null || strlen($value) == 0) {
                 return null;
             } elseif (is_numeric($value)) {
-                $prefered_type = 'numeric';
+                $preferred_type = 'numeric';
             } elseif (is_string($value)) {
-                $prefered_type = 'string';
+                $preferred_type = 'string';
             } else {
                 throw new AMIException("Don't know how to convert: '" . $value . "'\n");
             }
         }
-        if ($prefered_type !== '') {
-            switch ($prefered_type) {
+        if ($preferred_type !== '') {
+            switch ($preferred_type) {
                 case 'string':
                     if (!isset($value) || $value === null || strlen($value) == 0) {
                         return '';
                     }
                     if (filter_var($value, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE)) {
                         return (boolean) $value;
-                    } elseif (filter_var($value, FILTER_SANITIZE_STRING, FILTER_NULL_ON_FAILURE)) {
-                        return (string) $value;
+                    } elseif (is_string($value) && strlen(trim($value)) > 0) {
+                        // FILTER_SANITIZE_STRING is deprecated in PHP 8.1+, use manual sanitization
+                        return (string) preg_replace('/[^\x20-\x7E\x0A\x0D\x09]/', '', $value);
                     } elseif (filter_var($value, FILTER_SANITIZE_FULL_SPECIAL_CHARS, FILTER_NULL_ON_FAILURE)) {
                         return (string) htmlspecialchars($value, ENT_QUOTES);
                     } else {
@@ -231,6 +232,7 @@ abstract class IncomingMessage extends Message
 {
 
     protected $rawContent;
+    protected $_completed;
 
     public function getEventList()
     {

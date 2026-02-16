@@ -64,6 +64,11 @@ trait bmoFunctions {
 
     }
 
+    /**
+     * Forms use class "fpbx-submit" and POST to config.php; FreePBX framework
+     * enforces session auth and may inject CSRF token. AJAX uses BMO ajaxRequest()
+     * and is session-authenticated. Ensure config.php and ajax.php are not bypassed.
+     */
     public function getActionBar($request) {
         $buttons = array();
         switch ($request['display']) {
@@ -142,6 +147,27 @@ trait bmoFunctions {
         if (isset($request['tech_hardware']) && ($request['tech_hardware'] == 'cisco')) {
             return load_view($amp_conf['AMPWEBROOT'] .'/admin/modules/sccp_manager/views/hardware.rnav.php', array('request' => $request));
         }
+    }
+
+    /**
+     * Return CSS assets for FreePBX Asset Manager (BMO).
+     * @return array
+     */
+    public function getCSS($display = '') {
+        return array(
+            'assets/css/sccp_manager.css'
+        );
+    }
+
+    /**
+     * Return JavaScript assets for FreePBX Asset Manager (BMO).
+     * @return array
+     */
+    public function getJS($display = '') {
+        return array(
+            'assets/js/jquery.selectlistactions.js',
+            'assets/js/sccp_manager.js'
+        );
     }
 
     public function doGeneralPost() {

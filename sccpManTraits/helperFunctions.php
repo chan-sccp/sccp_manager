@@ -2,7 +2,7 @@
 
 namespace FreePBX\modules\Sccp_manager\sccpManTraits;
 
-trait helperfunctions {
+trait helperFunctions {
     private function convertCsvToArray($stringToConvert = "") {
         // Take a csv string form of net/mask or ip/port and convert to an array
         // sub arrays are separated by ";"
@@ -74,6 +74,7 @@ trait helperfunctions {
 
     private function getIpInformation($type = '') {
         $interfaces = array();
+        $result = array();
         switch ($type) {
             case 'ip4':
                 exec("/sbin/ip -4 -o addr", $result, $ret);
@@ -81,13 +82,18 @@ trait helperfunctions {
             case 'ip6':
                 exec("/sbin/ip -6 -o addr", $result, $ret);
                 break;
-
             default:
                 exec("/sbin/ip -o addr", $result, $ret);
                 break;
         }
+        if (!is_array($result)) {
+            return $interfaces;
+        }
         foreach ($result as $line) {
             $vals = preg_split("/\s+/", $line);
+            if (!isset($vals[1], $vals[2], $vals[3])) {
+                continue;
+            }
             if ($vals[3] == "mtu") {
                 continue;
             }
@@ -98,14 +104,17 @@ trait helperfunctions {
                 continue;
             }
             $ret = preg_match("/(\d*+.\d*+.\d*+.\d*+)[\/(\d*+)]*/", $vals[3], $ip);
-
-            $interfaces[$vals[1] . ':' . $vals[2]] = array('name' => $vals[1], 'type' => $vals[2], 'ip' => ((empty($ip[1]) ? '' : $ip[1])));
+            $interfaces[$vals[1] . ':' . $vals[2]] = array('name' => $vals[1], 'type' => $vals[2], 'ip' => (empty($ip[1]) ? '' : $ip[1]));
         }
         return $interfaces;
     }
 
     private function before($thing, $inthat) {
-        return substr($inthat, 0, strpos($inthat, $thing));
+        if ($inthat === null || $inthat === '') {
+            return '';
+        }
+        $pos = strpos($inthat, $thing);
+        return ($pos !== false) ? substr($inthat, 0, $pos) : $inthat;
     }
 
     private function array_key_exists_recursive($key, $arr) {
@@ -277,8 +286,9 @@ trait helperfunctions {
 
     public function initialiseConfInit(){
         $read_config = \FreePBX::LoadConfig()->getConfig('sccp.conf');
-        $sccp_conf_init['general'] = $read_config['general'];
-        foreach ($read_config as $key => $value) {
+        $sccp_conf_init = array();
+        $sccp_conf_init['general'] = isset($read_config['general']) ? $read_config['general'] : array();
+        foreach (is_array($read_config) ? $read_config : array() as $key => $value) {
             if (isset($read_config[$key]['type'])) { // copy soft key
                 if ($read_config[$key]['type'] == 'softkeyset') {
                     $sccp_conf_init[$key] = $read_config[$key];
@@ -303,12 +313,12 @@ trait helperfunctions {
 
                 $remoteFileName = ".sccp_manager_remap_probe_sentinel_temp".mt_rand(0, 9999999).".tlzz";
                 $remoteFileContent = "# This is a test file created by Sccp_Manager. It can be deleted without impact";
-                $testFtpDir = "{$this->sccpvalues['tftp_path']['data']}/settings";
+                $testFtpDir = ($this->sccpvalues['tftp_path']['data'] ?? '/tftpboot') . '/settings';
 
                 // write a sentinel to a tftp subdirectory to see if mapping is working
 
                 if (is_dir($testFtpDir) && is_writable($testFtpDir)) {
-                    $tempFile = "${testFtpDir}/{$remoteFileName}";
+                    $tempFile = "{$testFtpDir}/{$remoteFileName}";
                     file_put_contents($tempFile, $remoteFileContent);
                     // try to pull the written file through tftp.
                     // this way we can determine if mapping is active and using sccp_manager maps
@@ -332,19 +342,180 @@ trait helperfunctions {
        $dom->preserveWhiteSpace = false;
        $dom->formatOutput = true;
        $dom->loadXML($xml->asXML());
-       $dom->save($filename);
+       $dir = dirname($filename);
+       if (!is_dir($dir)) {
+           @mkdir($dir, 0755, true);
+       }
+       if ($dir && !is_writable($dir)) {
+           throw new \RuntimeException(sprintf(
+               _('Cannot write to TFTP path "%s". Run as root: fwconsole chown ; or: chown -R asterisk:asterisk %s'),
+               $dir,
+               $dir
+           ));
+       }
+       if (@$dom->save($filename) === false) {
+           throw new \RuntimeException(sprintf(
+               _('Failed to save XML to "%s". Check permissions (e.g. fwconsole chown or chown -R asterisk:asterisk %s).'),
+               $filename,
+               $dir
+           ));
+       }
     }
 
-    public function getFileListFromProvisioner(string $tftpRootPath) {
+    /**
+     * Convert github.com raw URL to raw.githubusercontent.com to avoid redirect issues (empty 0-byte downloads).
+     * @param string $url e.g. https://github.com/dkgroot/provision_sccp/raw/master/tftpboot/firmware/7975/file.loads
+     * @return string e.g. https://raw.githubusercontent.com/dkgroot/provision_sccp/master/tftpboot/firmware/7975/file.loads
+     */
+    private function normalizeGitHubRawUrl(string $url): string {
+        if (preg_match('#^https?://github\.com/([^/]+)/([^/]+)/raw/([^/]+)/(.*)$#', $url, $m)) {
+            return 'https://raw.githubusercontent.com/' . $m[1] . '/' . $m[2] . '/' . $m[3] . '/' . $m[4];
+        }
+        return $url;
+    }
 
-        $provisionerUrl = "https://github.com/dkgroot/provision_sccp/raw/master/";
-        // Get master tftpboot directory structure
-        try {
-            file_put_contents("{$tftpRootPath}/masterFilesStructure.xml",file_get_contents("{$provisionerUrl}tools/tftpbootFiles.xml"));
-        } catch (\Exception $e) {
+    /**
+     * Download a URL to a file. Tries original chan-sccp method (file_get_contents on github raw URL) first, then cURL/raw.githubusercontent.com.
+     * @param string $url Full URL (e.g. https://github.com/dkgroot/provision_sccp/raw/master/...)
+     * @param string $destPath Absolute path to save file
+     * @return bool true on success, false on failure
+     */
+    public function fetchUrlToFile(string $url, string $destPath): bool {
+        // 1) Original chan-sccp/sccp_manager method: file_get_contents (follows redirect to raw content)
+        $content = @file_get_contents($url, false, $this->getHttpStreamContext());
+        if ($content !== false) {
+            if (file_put_contents($destPath, $content) !== false) {
+                if (filesize($destPath) === 0) {
+                    @unlink($destPath);
+                    return false;
+                }
+                return true;
+            }
+        }
+
+        // 2) Direct raw.githubusercontent.com + cURL (no redirect)
+        $url = $this->normalizeGitHubRawUrl($url);
+        if (function_exists('curl_init')) {
+            $ch = curl_init($url);
+            if ($ch === false) {
+                return false;
+            }
+            $fp = @fopen($destPath, 'wb');
+            if ($fp === false) {
+                curl_close($ch);
+                return false;
+            }
+            curl_setopt_array($ch, [
+                CURLOPT_FILE => $fp,
+                CURLOPT_FOLLOWLOCATION => true,
+                CURLOPT_MAXREDIRS => 5,
+                CURLOPT_TIMEOUT => 60,
+                CURLOPT_CONNECTTIMEOUT => 15,
+                CURLOPT_SSL_VERIFYPEER => true,
+                CURLOPT_USERAGENT => 'Mozilla/5.0 (compatible; FreePBX-sccp_manager/1.0; +https://github.com/timspb/sccp_manager)',
+                CURLOPT_HTTPHEADER => ['Accept: application/octet-stream'],
+            ]);
+            $ok = curl_exec($ch);
+            $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+            $err = curl_error($ch);
+            curl_close($ch);
+            fclose($fp);
+            if (!$ok || $code < 200 || $code >= 300) {
+                if ($ok && file_exists($destPath)) {
+                    @unlink($destPath);
+                }
+                if ($err !== '') {
+                    error_log('sccp_manager fetchUrlToFile: ' . $err . ' [URL: ' . $url . ']');
+                }
+                return false;
+            }
+            if (filesize($destPath) === 0) {
+                @unlink($destPath);
+                error_log('sccp_manager fetchUrlToFile: downloaded file is 0 bytes [URL: ' . $url . ']');
+                return false;
+            }
+            return true;
+        }
+        $ctx = stream_context_create([
+            'http' => [
+                'follow_location' => 1,
+                'timeout' => 60,
+                'user_agent' => 'Mozilla/5.0 (compatible; FreePBX-sccp_manager/1.0; +https://github.com/timspb/sccp_manager)',
+            ],
+            'ssl' => ['verify_peer' => true],
+        ]);
+        $content = @file_get_contents($url, false, $ctx);
+        if ($content === false) {
+            return false;
+        }
+        if (file_put_contents($destPath, $content) === false) {
+            return false;
+        }
+        if (strlen($content) === 0) {
+            @unlink($destPath);
             return false;
         }
         return true;
+    }
+
+    /**
+     * Default stream context for HTTP (follow redirects, timeout). Same as original chan-sccp/sccp_manager.
+     */
+    private function getHttpStreamContext() {
+        return stream_context_create([
+            'http' => [
+                'follow_location' => 1,
+                'timeout' => 60,
+            ],
+            'ssl' => ['verify_peer' => true],
+        ]);
+    }
+
+    /**
+     * Ensure masterFilesStructure.xml exists and is valid XML in tftp root.
+     * Tries: (1) original chan-sccp method file_get_contents(github raw URL), (2) fetchUrlToFile (cURL/raw.githubusercontent.com), (3) bundled contrib/masterFilesStructure.xml.
+     */
+    public function getFileListFromProvisioner(string $tftpRootPath): bool {
+        $tftpRootPath = rtrim($tftpRootPath, '/\\');
+        $provisionerUrl = 'https://github.com/dkgroot/provision_sccp/raw/master/';
+        $url = $provisionerUrl . 'tools/tftpbootFiles.xml';
+        $dest = $tftpRootPath . '/masterFilesStructure.xml';
+        $bundled = dirname(__DIR__) . '/contrib/masterFilesStructure.xml';
+
+        if (!is_dir($tftpRootPath)) {
+            return false;
+        }
+        if (!is_writable($tftpRootPath)) {
+            error_log('SCCP Manager: TFTP root is not writable: ' . $tftpRootPath . ' — fix: sudo chown -R www-data:www-data ' . $tftpRootPath . ' (or the user that runs the web server)');
+            return false;
+        }
+
+        // 1) Original method: file_get_contents + file_put_contents (as in chan-sccp/sccp_manager)
+        $content = @file_get_contents($url, false, $this->getHttpStreamContext());
+        if ($content !== false && $content !== '' && file_put_contents($dest, $content) !== false && @simplexml_load_file($dest) !== false) {
+            return true;
+        }
+        if (file_exists($dest)) {
+            @unlink($dest);
+        }
+
+        // 2) cURL / raw.githubusercontent.com
+        $ok = $this->fetchUrlToFile($url, $dest);
+        if ($ok && @simplexml_load_file($dest) !== false) {
+            return true;
+        }
+        if ($ok) {
+            @unlink($dest);
+        }
+
+        // 3) Bundled XML
+        if (is_readable($bundled) && copy($bundled, $dest)) {
+            if (@simplexml_load_file($dest) !== false) {
+                return true;
+            }
+            @unlink($dest);
+        }
+        return false;
     }
 
     public function getChanSccpSettings() {
@@ -384,18 +555,20 @@ trait helperfunctions {
             if (!in_array($key, $permittedSettings, true)) {
                 continue;
             }
-            if ($value['seq'] == 0) {
+            $vSeq = $value['seq'] ?? null;
+            $vData = $value['data'] ?? '';
+            if ($vSeq == 0) {
                 switch ($key) {
                     case "allow":
                     case "disallow":
                     case "deny":
                     case "localnet":
                     case "permit":
-                        $conf_init['general'][$key] = explode(';', $value['data']);
+                        $conf_init['general'][$key] = explode(';', $vData);
                         break;
                     case "devlang":
                         /*
-                        $lang_data = $this->extconfigs->getExtConfig('sccp_lang', $value['data']);
+                        $lang_data = $this->extconfigs->getExtConfig('sccp_lang', $vData);
                         if (!empty($lang_data)) {
                             // TODO:  will always get here, but lang_data['codepage'] will be empty as not a valid key
                             $this->sccp_conf_init['general']['phonecodepage'] = $lang_data['codepage'];
@@ -407,8 +580,8 @@ trait helperfunctions {
                     case "sccp_compatible":    // This is equal to SccpDBmodel
                         break;
                     default:
-                        if (!empty($value['data'])) {
-                            $conf_init['general'][$key] = $value['data'];
+                        if (!empty($vData)) {
+                            $conf_init['general'][$key] = $vData;
                         }
                 }
             }

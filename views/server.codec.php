@@ -35,7 +35,7 @@ if (empty($sccp_disallow_def)) {
                                 <i class="fa fa-question-circle fpbx-help-icon" data-for="sccp_disallow"></i>
                             </div>
                             <div class="col-md-9 radioset">
-                                <input id="sccp_disallow" type="text" name="sccp_disallow" value="<?php echo $sccp_disallow_def ?>">
+                                <input id="sccp_disallow" type="text" name="sccp_disallow" value="<?php echo $this->escapeHtml($sccp_disallow_def ?? ''); ?>">
                                 <label for="sccp_disallow"><?php echo _("Recomended default: all") ?></label>
                             </div>
                         </div>
@@ -74,7 +74,7 @@ if (empty($sccp_disallow_def)) {
                                       <br>Higher priority enabled codecs are at the top
                                       <br>Precedence for ulaw and alaw, if used, should be set according to your region
                                       <br>If your region uses alaw, it is important that alaw has the highest priority
-                                      <br>To return to chan-sccp defaults, uncheck ALL codecs (both Audio and Video)."),"Helpful information",true) ?>
+                                      <br>To return to chan-sccp defaults, uncheck ALL codecs (both Audio and Video)."),_("Helpful information"),true) ?>
                                 </div>
                                 <?php
                                 $seq = 1;

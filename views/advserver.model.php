@@ -35,6 +35,8 @@ global $amp_conf;
                     </div>
                     <button type="button" class="btn btn-primary btn-lg" data-toggle="modal" data-target=".get_ext_file_<?php echo $requestType; ?>"><i class="fa fa-bolt"></i> <?php echo _("Update Files from Provisioner"); ?>
                     </button>
+                    <button type="button" class="btn btn-default sccp_get_ext" data-id="get_ext_files" data-type="settings" onclick="showProgress();"><i class="fa fa-download"></i> <?php echo _("Get Settings from Provisioner"); ?></button>
+                    <button type="button" class="btn btn-default sccp_get_ext" data-id="get_ext_files" data-type="ringtones" onclick="showProgress();"><i class="fa fa-download"></i> <?php echo _("Get Ringtones from Provisioner"); ?></button>
                 </div>
                 <table data-cookie="true" data-row-style="SetRowColor" data-cookie-id-table="sccp_model-all" data-url="ajax.php?module=sccp_manager&command=getDeviceModel&type=enabled" data-cache="false" data-show-refresh="true" data-toolbar="#toolbar-model" data-maintain-selected="true" data-show-columns="true" data-show-toggle="true" data-toggle="table" data-pagination="true" data-search="true" class="table table-condensed" id="table-models" data-id="model" data-unique-id="model">
                    <thead>
@@ -152,22 +154,44 @@ global $amp_conf;
 <?php
 
 $selectArray = array();
-//below probably unnecessary as installer should ensure that a copy always exists
-// TODO: Maybe should always check here to ensure that have latest
-if (!file_exists("{$this->sccppath['tftp_path']}/masterFilesStructure.xml")) {
-    if (!$this->getFileListFromProvisioner($this->sccppath['tftp_path'])) {
-        // File does not exist and cannot get from internet.
-        return $result;
-    };
-}
-$tftpBootXml = simplexml_load_file("{$this->sccppath['tftp_path']}/masterFilesStructure.xml");
-$firmwareDir = $tftpBootXml->xpath("//Directory[@name='firmware']");
+$masterXmlPath = "{$this->sccppath['tftp_path']}/masterFilesStructure.xml";
+$bundledXmlPath = __DIR__ . '/../contrib/masterFilesStructure.xml';
 
-foreach ($firmwareDir[0] as $child) {
-    if (!empty((string)$child['name'])) {
-        $selectArray[(string)$child['name']] = (string)$child['name'];
+// Ensure we have valid XML with firmware list (for dropdown "Fetch Files for")
+if (!file_exists($masterXmlPath) || @simplexml_load_file($masterXmlPath) === false) {
+    $this->getFileListFromProvisioner($this->sccppath['tftp_path']);
+}
+$tftpBootXml = @simplexml_load_file($masterXmlPath);
+$firmwareDir = ($tftpBootXml !== false) ? $tftpBootXml->xpath("//Directory[@name='firmware']") : array();
+
+if (empty($firmwareDir)) {
+    // TFTP XML missing or invalid — use bundled list so the menu is never empty
+    $tftpBootXml = @simplexml_load_file($bundledXmlPath);
+    $firmwareDir = ($tftpBootXml !== false) ? $tftpBootXml->xpath("//Directory[@name='firmware']") : array();
+}
+
+$firmwareOptionsByModel = array();
+if (!empty($firmwareDir)) {
+    foreach ($firmwareDir[0] as $child) {
+        if ($child->getName() !== 'Directory' || empty((string)$child['name']) || (string)$child['name'] === 'firmware') {
+            continue;
+        }
+        $modelName = (string)$child['name'];
+        $selectArray[$modelName] = $modelName;
+        // Build list of Load Image options (e.g. .loads base names) for this model
+        $loads = array();
+        foreach ($child->FileName as $fn) {
+            $name = (string)$fn;
+            if (preg_match('/\.(loads|LOADS)$/', $name)) {
+                $base = pathinfo($name, PATHINFO_FILENAME);
+                $loads[$base] = $base;
+            }
+        }
+        if (!empty($loads)) {
+            $firmwareOptionsByModel[$modelName] = array_values($loads);
+        }
     }
-};
+}
 
 include($amp_conf['AMPWEBROOT'] . '/admin/modules/sccp_manager/views/getFileModal.html');
 
@@ -177,7 +201,7 @@ include($amp_conf['AMPWEBROOT'] . '/admin/modules/sccp_manager/views/getFileModa
         <div class="modal-content">
             <div class="modal-header">
                 <button type="button" class="close" data-dismiss="modal" aria-label="Close"><span aria-hidden="true">&times;</span></button>
-                <h4 class="modal-title" id="gridSystemModalLabel"><?php echo _('Modal title');?></h4>
+                <h4 class="modal-title" id="gridSystemModalLabel"><?php echo _('SCCP Model information');?></h4>
             </div>
             <div class="modal-body">
                 <div class="element-container"><div class="row"> <div class="form-group"><div class="col-md-3">
@@ -229,7 +253,7 @@ include($amp_conf['AMPWEBROOT'] . '/admin/modules/sccp_manager/views/getFileModa
                         <label class="control-label" for="editd_loadimage"><?php echo _('Load Image');?></label>
                         <i class="fa fa-question-circle fpbx-help-icon" data-for="editd_loadimage"></i>
                     </div><div class="col-md-9">
-                        <input type="text" class="form-control" id="editd_loadimage" name="editd_loadimage" value="">
+                        <select class="form-control" id="editd_loadimage" name="editd_loadimage"><option value="">—</option></select>
                     </div> </div></div>
                     <div class="row"><div class="col-md-12">
                         <span id="editd_loadimage-help" class="help-block fpbx-help-block">Help.</span>
@@ -266,6 +290,7 @@ include($amp_conf['AMPWEBROOT'] . '/admin/modules/sccp_manager/views/getFileModa
 
 
 <script>
+    var firmwareByModel = <?php echo json_encode($firmwareOptionsByModel); ?>;
     function StatusIconFormatter(value, row) {
         return (value === '1') ? '<i class="fa fa-check-square-o" style="color:green" title="<?php echo _("Device is enabled")?>"></i>' : '<i class="fa fa-square-o" title="<?php echo _("Device is disabled")?>"></i>';
     }
@@ -319,7 +344,17 @@ include($amp_conf['AMPWEBROOT'] . '/admin/modules/sccp_manager/views/getFileModa
             alert(drow);
         } else {
             document.getElementById("editd_model").value = clr;
-            document.getElementById("editd_loadimage").value = drow['loadimage'];
+            var loadSel = document.getElementById("editd_loadimage");
+            loadSel.innerHTML = '<option value="">—</option>';
+            var opts = firmwareByModel[clr];
+            var cur = (drow['loadimage'] || '').toString();
+            if (opts && opts.length) {
+                opts.forEach(function(v) { var o = document.createElement('option'); o.value = v; o.textContent = v; loadSel.appendChild(o); });
+            }
+            if (cur && !(opts && opts.indexOf(cur) >= 0)) {
+                var o = document.createElement('option'); o.value = cur; o.textContent = cur; loadSel.appendChild(o);
+            }
+            loadSel.value = cur;
             document.getElementById("editd_nametemplate").value = drow['nametemplate'];
             document.getElementById("editd_loadinformationid").value = drow['loadinformationid'];
             document.getElementById("editd_dns").value = drow['dns'];

@@ -34,15 +34,15 @@
                 <table data-cookie="true" data-cookie-id-table="sccp-phone" data-url="ajax.php?module=sccp_manager&command=getPhoneGrid&type=sccp"
                             data-cache="false" data-show-refresh="true" data-toolbar="#toolbar-sccp" data-maintain-selected="true"
                             data-show-columns="true" data-show-toggle="true" data-toggle="table" data-pagination="true"
-                            data-search="true" class="table table-striped ext-list" id="table-sccp" data-id="name">
+                            data-search="true" data-row-style="sccpDeviceRowStyle" class="table table-striped ext-list" id="table-sccp" data-id="name">
                     <thead>
                         <tr>
                             <th data-checkbox="true"></th>
                             <th data-sortable="true" data-field="name"><?php echo _('Device ID') ?></th>
                             <th data-sortable="true" data-field="description"><?php echo _('Device  Description') ?></th>
-                            <th data-sortable="true" data-formatter="DispayTypeFormatter" data-field="type"><?php echo _('Device type') ?></th>
+                            <th data-sortable="true" data-formatter="DisplayTypeFormatter" data-field="type"><?php echo _('Device type') ?></th>
                             <th data-sortable="true" data-field="button" data-formatter="LineFormatter"><?php echo _('Line') ?></th>
-                            <th data-sortable="true" data-field="status"><?php echo _('Status') ?></th>
+                            <th data-sortable="true" data-field="status" data-formatter="StatusColorFormatter"><?php echo _('Status') ?></th>
                             <th data-sortable="true" data-field="address"><?php echo _('Address') ?></th>
                             <th data-field="actions" data-formatter="DispayDeviceActionsKeyFormatter"><?php echo _('Actions') ?></th>
                         </tr>
@@ -54,7 +54,7 @@
 </div>
 
 <script>
-    function DispayTypeFormatter(value, row, index) {
+    function DisplayTypeFormatter(value, row, index) {
         var exp_model = value;
         if (row['addon'] !== null ) {
             var posd = row['addon'].indexOf(';');
@@ -83,18 +83,53 @@
         return  exp_model;
     }
     function LineFormatter(value, row, index) {
-        if (value === null)  {
-            return  '-- EMPTY --';
+        if (value === null || value === '') {
+            return '<span class="text-muted">— ' + _('No line') + ' —</span>';
         }
         var data = value.split(";");
-        result = '';
+        var result = '';
         for (var i = 0; i < data.length; i++) {
             var val = data[i].split(',');
-            if (val[0] === 'line') {
-              result = result + val[1] + '<br>';
+            if (val[0] === 'line' && val[1]) {
+                result = result + val[1] + '<br>';
             }
         }
-        return  result;
+        return result !== '' ? result : '<span class="text-muted">— ' + _('No line') + ' —</span>';
     }
+    function sccpDeviceRowStyle(row, index) {
+        var s = (row.status === null || row.status === undefined) ? '' : String(row.status).trim();
+        var isOk = (s === 'OK' || s.indexOf('OK') === 0);
+        return { classes: isOk ? 'sccp-row-ok' : 'sccp-row-off' };
+    }
+    function StatusColorFormatter(value, row, index) {
+        var s = (value === null || value === undefined) ? '' : String(value).trim();
+        var isOk = (s === 'OK' || s.indexOf('OK') === 0);
+        var cls = isOk ? 'sccp-status-ok' : 'sccp-status-off';
+        var icon = '<i class="fa fa-phone ' + cls + '" aria-hidden="true"></i> ';
+        return '<span class="' + cls + '">' + icon + (s !== '' ? s : '—') + '</span>';
+    }
+    $(function() {
+        function applyDeviceRowColors() {
+            var $table = $('#table-sccp');
+            if (!$table.length) return;
+            var rows = $table.bootstrapTable('getData');
+            if (!rows || !rows.length) return;
+            $table.find('tbody tr').each(function() {
+                var $tr = $(this);
+                $tr.removeClass('sccp-row-ok sccp-row-off');
+                var idx = $tr.attr('data-index');
+                if (idx === undefined || idx === '') return;
+                var row = rows[parseInt(idx, 10)];
+                if (!row) return;
+                var s = (row.status === null || row.status === undefined) ? '' : String(row.status).trim();
+                var isOk = (s === 'OK' || s.indexOf('OK') === 0);
+                $tr.addClass(isOk ? 'sccp-row-ok' : 'sccp-row-off');
+            });
+        }
+        var $t = $('#table-sccp');
+        $t.on('load-success.bs.table', function() { setTimeout(applyDeviceRowColors, 0); });
+        $t.on('post-body.bs.table', function(e, data) { applyDeviceRowColors(); });
+        setTimeout(function() { if ($t.find('tbody tr').length) applyDeviceRowColors(); }, 500);
+    });
 
 </script>

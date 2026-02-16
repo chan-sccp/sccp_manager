@@ -17,6 +17,16 @@ global $sccp_compatible;
 global $cnf_wr;
 
 $mobile_hw = '0';
+/** Ensure value is string; avoid "Array to string conversion" when config returns array or nested array */
+function _sccp_install_scalar_str($v) {
+    if ($v === null) {
+        return '';
+    }
+    while (is_array($v)) {
+        $v = reset($v);
+    }
+    return is_scalar($v) ? (string)$v : '';
+}
 $autoincrement = (($amp_conf["AMPDBENGINE"] == "sqlite") || ($amp_conf["AMPDBENGINE"] == "sqlite3")) ? "AUTOINCREMENT" : "AUTO_INCREMENT";
 $table_req = array('sccpdevice', 'sccpline', 'sccpsettings');
 $sccp_compatible = 0;
@@ -28,7 +38,12 @@ $cnf_int = \FreePBX::Config();
 // Only include required classes and create anonymous class for thisInstaller
 
 $thisInstaller = new class{
-    use \FreePBX\modules\Sccp_Manager\sccpManTraits\helperFunctions;
+    use \FreePBX\modules\Sccp_manager\sccpManTraits\helperFunctions;
+    
+    /** @var \SimpleXMLElement|false|null */
+    public $xml_data;
+    /** @var array SCCP configuration values */
+    public $sccpvalues = array();
 };
 
 $requiredClasses = array('aminterface', 'extconfigs');
@@ -57,6 +72,7 @@ RenameConfig();
 
 $db_config   = Get_DB_config($sccp_compatible);
 InstallDB_updateSchema($db_config);
+InstallDB_widenCosColumns();
 
 cleanUpSccpSettings();
 
@@ -339,8 +355,9 @@ function CheckPermissions()
 {
     global $amp_conf;
     outn("<li>" . _("Checking Filesystem Permissions") . "</li>");
-    $dst = $amp_conf['AMPWEBROOT'] . '/admin/modules/sccp_manager/views';
-    if (fileowner($amp_conf['AMPWEBROOT']) != fileowner($dst)) {
+    $ampWebroot = (string)($amp_conf['AMPWEBROOT'] ?? '');
+    $dst = $ampWebroot . '/admin/modules/sccp_manager/views';
+    if (fileowner($ampWebroot) != fileowner($dst)) {
         die_freepbx('Please (re-)check permissions by running "amportal chown. Installation Failed"');
     }
 }
@@ -350,15 +367,13 @@ function CheckAsteriskVersion()
     $version = FreePBX::Config()->get('ASTVERSION');
     outn("<li>" . _("Checking Asterisk Version : ") . $version . "</li>");
     if (!empty($version)) {
-        // Woo, we have a version
+        // Asterisk 12.2+ (includes 16, 18, 19, 20, 21, 22, 23)
         if (version_compare($version, "12.2.0", ">=")) {
             $ver_compatible = true;
         } else {
-            die_freepbx('Asterisk Version is to old, please upgrade to asterisk-12 or higher. Installation Failed');
+            die_freepbx('Asterisk version is too old. Please upgrade to Asterisk 12.2 or higher (21, 22, 23 supported). Installation Failed');
         }
     } else {
-        // Well. I don't know what version of Asterisk I'm running.
-        // Assume less than 12.
         $ver_compatible = false;
         die_freepbx('Asterisk Version could not be verified. Installation Failed');
     }
@@ -368,7 +383,8 @@ function CheckAsteriskVersion()
 function CheckChanSCCPCompatible()
 {
     global $aminterface;
-    return $aminterface->getSCCPVersion['vCode'];
+    $ver = $aminterface->getSCCPVersion();
+    return isset($ver['vCode']) ? $ver['vCode'] : 0;
 }
 
 function InstallDB_updateSchema($db_config)
@@ -403,36 +419,36 @@ function InstallDB_updateSchema($db_config)
     foreach ($priorSchemaFields as $table => $fieldsArr) {
         // First get any data in columns to be deleted ( _Column)
         $sqlMatch = array_reduce($fieldsArr, function($carry, $column) {
-                return "${carry}  ${column} IS NOT NULL OR";
+                return "{$carry}  {$column} IS NOT NULL OR";
         });
         unset($column);
         $sqlFields = array_reduce($fieldsArr, function($carry, $column) {
-                return "${carry}  ${column} AS " . ltrim($column,"_") .",";
+                return "{$carry}  {$column} AS " . ltrim($column,"_") .",";
         });
 
         $sqlMatch = rtrim($sqlMatch, "OR");
         $sqlFields = rtrim($sqlFields, ",");
-        $stmt = $db->prepare("SELECT name, ${sqlFields} FROM ${table} WHERE ${sqlMatch}");
+        $stmt = $db->prepare("SELECT name, {$sqlFields} FROM {$table} WHERE {$sqlMatch}");
         $stmt->execute();
         $dbResult = $stmt->fetchAll(\PDO::FETCH_ASSOC|\PDO::FETCH_UNIQUE);
         // Now move any data found from _Column to Column. This is safe as the two should not exist.
         if (!empty($dbResult)) {
             foreach ($dbResult as $name => $columnArr) {
                 $sqlVar = array_reduce(array_keys($columnArr), function($carry, $key) use ($columnArr){
-                        $carry .= (isset($columnArr[$key])) ? "${key} = '${columnArr[$key]}'," : "";
+                        $carry .= (isset($columnArr[$key])) ? "{$key} = '{$columnArr[$key]}'," : "";
                         return $carry;
                 });
                 $sqlVar = rtrim($sqlVar, ",");
-                $stmt = $db->prepare("UPDATE ${table} SET ${sqlVar} WHERE name = '${name}'");
+                $stmt = $db->prepare("UPDATE {$table} SET {$sqlVar} WHERE name = '{$name}'");
                 $stmt->execute();
             }
         }
         // Processed all _Column names; now safe to delete them
         $sqlDrop = array_reduce($fieldsArr, function($carry, $column) {
-                return "${carry} DROP COLUMN ${column},";
+                return "{$carry} DROP COLUMN {$column},";
         });
         $sqlDrop = rtrim($sqlDrop, ", ");
-        $stmt = $db->prepare("ALTER TABLE ${table} ${sqlDrop}");
+        $stmt = $db->prepare("ALTER TABLE {$table} {$sqlDrop}");
         $stmt->execute();
     }
 
@@ -447,11 +463,11 @@ function InstallDB_updateSchema($db_config)
         $stmt = $db->prepare("DESCRIBE {$tabl_name}");
         $stmt->execute();
         $db_result = $stmt->fetchAll(\PDO::FETCH_ASSOC|\PDO::FETCH_UNIQUE);
-        if (DB::IsError($db_result)) {
+        if ($db_result === false) {
             die_freepbx("Can not get information for " . $tabl_name . " table\n");
         }
 
-        // filter modifications based on field existance and prepare sql
+        // filter modifications based on field existence and prepare sql
         foreach ($db_result as $fld_id => $tabl_data) {
             if (!empty($tab_modif[$fld_id])) {
                 // have column in table so potentially something to update
@@ -459,14 +475,14 @@ function InstallDB_updateSchema($db_config)
                 // occur as columns that are dropped should no longer be in the module.xml schema
                 // and so Doctrine will have already dropped them.
                 if (!empty($tab_modif[$fld_id]['drop'])) {
-                    $sql_create .= "DROP COLUMN {$row_fld}, ";
+                    $sql_create .= "DROP COLUMN {$fld_id}, ";
                     unset($tab_modif[$fld_id]['drop']);
                     continue;
                 }
 
                 if (!empty($tab_modif[$fld_id]['modify'])) {
                     // Check if modify type is same as current type
-                    if (strtoupper($tab_modif[$fld_id]['modify']) == strtoupper($tabl_data['Type'])) {
+                    if (strtoupper($tab_modif[$fld_id]['modify']) == strtoupper($tabl_data['Type'] ?? '')) {
                         // Type has not changed so unset
                         unset($tab_modif[$fld_id]['modify']);
                     } else {
@@ -488,7 +504,7 @@ function InstallDB_updateSchema($db_config)
 
                 if (!empty($tab_modif[$fld_id]['def_modify'])) {
                     // Check if def_modify value is same as current value
-                    if (strtoupper($tab_modif[$fld_id]['def_modify']) == strtoupper($tabl_data['Default'])) {
+                    if (strtoupper($tab_modif[$fld_id]['def_modify']) == strtoupper($tabl_data['Default'] ?? '')) {
                         // Defaults have not changed so unset
                         unset($tab_modif[$fld_id]['def_modify']);
                     } else {
@@ -515,7 +531,7 @@ function InstallDB_updateSchema($db_config)
                             unset($tab_modif[$fld_id_newName]['create']);
                         } else {
                             // add current attributes to the new name.
-                            $existingAttrs = strtoupper($tabl_data['Type']).(($tabl_data['Null'] == 'NO') ?' NOT NULL': ' NULL') .
+                            $existingAttrs = strtoupper($tabl_data['Type'] ?? '').(($tabl_data['Null'] == 'NO') ?' NOT NULL': ' NULL') .
                                             ((empty($tabl_data['Default']))?'': ' DEFAULT ' . "'" . $tabl_data['Default']."'");
                             $sql_rename .= "CHANGE COLUMN {$fld_id} {$fld_id_newName} {$existingAttrs}, ";
                         }
@@ -712,42 +728,66 @@ function InstallDB_updateSchema($db_config)
     outn("<li>" . _("Fill sccpdevmodel") . "</li>");
     $sql = "REPLACE INTO sccpdevmodel (model, vendor, dns, buttons, loadimage, loadinformationid, enabled, nametemplate) VALUES" . implode(',',$devModelArr);
     $check = $db->query($sql);
-    if (DB::IsError($check)) {
-        die_freepbx("Can not create sccpdevmodel table, error:$check\n");
+    if ($check === false) {
+        $err = $db->errorInfo();
+        die_freepbx("Can not create sccpdevmodel table, error: " . (is_array($err) ? implode(' ', $err) : 'unknown'));
     }
     return;
+}
+
+/**
+ * Widen audio_cos and video_cos from VARCHAR(1) to VARCHAR(11) if needed (fix "Data truncated" when values like 0x6 are stored).
+ */
+function InstallDB_widenCosColumns()
+{
+    global $db;
+    $cols = array('audio_cos' => "VARCHAR(11) NOT NULL DEFAULT '0x6'", 'video_cos' => "VARCHAR(11) NOT NULL DEFAULT '0x5'");
+    foreach ($cols as $col => $def) {
+        try {
+            $stmt = $db->prepare("DESCRIBE sccpdevice");
+            $stmt->execute();
+            $rows = $stmt->fetchAll(\PDO::FETCH_ASSOC|\PDO::FETCH_UNIQUE);
+            if (isset($rows[$col]) && preg_match('/varchar\s*\(\s*1\s*\)/i', (string)($rows[$col]['Type'] ?? ''))) {
+                $db->exec("ALTER TABLE sccpdevice MODIFY COLUMN `{$col}` {$def}");
+                outn("<li>" . _("Widened sccpdevice.{$col} to VARCHAR(11)") . "</li>");
+            }
+        } catch (\Throwable $e) {
+            // table or column may not exist yet
+        }
+    }
 }
 
 function InstallDB_createButtonConfigTrigger()
 {
     global $db;
     outn("<li>" . _("(Re)Create buttonconfig trigger") . "</li>");
-    $sql = "DROP TRIGGER IF EXISTS sccp_trg_buttonconfig;";
-
-    $sql .= "CREATE TRIGGER `sccp_trg_buttonconfig` BEFORE INSERT ON `sccpbuttonconfig` FOR EACH ROW BEGIN
-        IF NEW.`reftype` = 'sccpdevice' THEN
-            IF (SELECT COUNT(*) FROM `sccpdevice` WHERE `sccpdevice`.`name` = NEW.`ref` ) = 0 THEN
-                UPDATE `Foreign key contraint violated: ref does not exist in sccpdevice` SET x=1;
+    $db->query("DROP TRIGGER IF EXISTS sccp_trg_buttonconfig");
+    $sql = "CREATE TRIGGER sccp_trg_buttonconfig BEFORE INSERT ON sccpbuttonconfig FOR EACH ROW
+        BEGIN
+        IF NEW.reftype = 'sccpdevice' THEN
+            IF (SELECT COUNT(*) FROM sccpdevice WHERE sccpdevice.name = NEW.ref) = 0 THEN
+                SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Foreign key constraint violated: ref does not exist in sccpdevice';
             END IF;
         END IF;
-        IF NEW.`reftype` = 'sccpline' THEN
-            IF (SELECT COUNT(*) FROM `sccpline` WHERE `sccpline`.`name` = NEW.`ref`) = 0 THEN
-                UPDATE `Foreign key contraint violated: ref does not exist in sccpline` SET x=1;
+        IF NEW.reftype = 'sccpline' THEN
+            IF (SELECT COUNT(*) FROM sccpline WHERE sccpline.name = NEW.ref) = 0 THEN
+                SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Foreign key constraint violated: ref does not exist in sccpline';
             END IF;
         END IF;
-        IF NEW.`buttontype` = 'line' THEN
-            SET @line_x = SUBSTRING_INDEX(NEW.`name`,'!',1);
+        IF NEW.buttontype = 'line' THEN
+            SET @line_x = SUBSTRING_INDEX(NEW.name,'!',1);
             SET @line_x = SUBSTRING_INDEX(@line_x,'@',1);
-            IF NEW.`reftype` != 'sipdevice' THEN
-                IF (SELECT COUNT(*) FROM `sccpline` WHERE `sccpline`.`name` = @line_x ) = 0 THEN
-                    UPDATE `Foreign key contraint violated: line does not exist in sccpline` SET x=1;
+            IF NEW.reftype != 'sipdevice' THEN
+                IF (SELECT COUNT(*) FROM sccpline WHERE sccpline.name = @line_x) = 0 THEN
+                    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Foreign key constraint violated: line does not exist in sccpline';
                 END IF;
             END IF;
         END IF;
-        END;";
+        END";
     $check = $db->query($sql);
-    if (DB::IsError($check)) {
-        die_freepbx("Can not modify sccpdevice table\n");
+    if ($check === false) {
+        $err = $db->errorInfo();
+        die_freepbx("Failed to create sccp_trg_buttonconfig trigger: " . (string)($err[2] ?? 'unknown'));
     }
     outn("<li>" . _("(Re)Create trigger Ok") . "</li>");
     return true;
@@ -758,8 +798,9 @@ function InstallDB_updateDBVer($sccp_compatible)
     outn("<li>" . _("Update DB Ver") . "</li>");
     $sql = "REPLACE INTO `sccpsettings` (`keyword`, `data`, `seq`, `type`) VALUES ('SccpDBmodel', '". $sccp_compatible. "','30','0');";
     $results = $db->query($sql);
-    if (DB::IsError($results)) {
-        die_freepbx(sprintf(_("Error updating sccpsettings. Command was: %s; error was: %s "), $sql, $results->getMessage()));
+    if ($results === false) {
+        $err = $db->errorInfo();
+        die_freepbx(sprintf(_("Error updating sccpsettings. Command was: %s; error was: %s "), (string)$sql, (string)($err[2] ?? 'unknown')));
     }
     return true;
 }
@@ -769,6 +810,7 @@ function InstallDbCreateViews($sccp_compatible)
     global $db;
     outn("<li>" . _("(Re)Create sccpdeviceconfig view") . "</li>");
     $sql = "DROP VIEW IF EXISTS sccpdeviceconfig;
+            DROP TABLE IF EXISTS sccpdeviceconfig;
             DROP VIEW IF EXISTS sccpuserconfig;
             ";
     ///    global $hw_mobil;
@@ -816,12 +858,13 @@ function InstallDbCreateViews($sccp_compatible)
     $stmt = $db->prepare($sql);
     $result = $stmt->execute();
     if (!$result) {
-        die_freepbx(sprintf(_("Error updating sccpdeviceconfig view. Command was: %s"), $sql));
+        die_freepbx(sprintf(_("Error updating sccpdeviceconfig view. Command was: %s"), (string)$sql));
     }
 
     outn("<li>" . _("(Re)Create sccplineconfig view") . "</li>");
 
     $sql = "DROP VIEW IF EXISTS sccplineconfig;
+            DROP TABLE IF EXISTS sccplineconfig;
             ";
     $sql .= "CREATE OR REPLACE
             VIEW sccplineconfig AS
@@ -835,7 +878,7 @@ function InstallDbCreateViews($sccp_compatible)
     $stmt = $db->prepare($sql);
     $result = $stmt->execute();
     if (!$result) {
-        die_freepbx(sprintf(_("Error updating sccplineconfig view. Command was: %s"), $sql));
+        die_freepbx(sprintf(_("Error updating sccplineconfig view. Command was: %s"), (string)$sql));
     }
     return true;
 }
@@ -854,18 +897,68 @@ function installDbPopulateSccpline() {
     $stmt = $db->prepare($sql);
     $stmt->execute();
     $sccpExts = $stmt->fetchAll(\PDO::FETCH_ASSOC|\PDO::FETCH_UNIQUE);
-    $linesToCreate = array_diff_assoc($freePbxExts, $sccpExts);
+
+    // Normalize keys and row values to scalars to avoid "Array to string conversion"
+    $normalizeRow = function ($row) {
+        if (!is_array($row)) {
+            return $row;
+        }
+        $out = array();
+        foreach ($row as $k => $v) {
+            $out[$k] = _sccp_install_scalar_str($v);
+        }
+        return $out;
+    };
+    $remap = function ($arr) use ($normalizeRow) {
+        $out = array();
+        foreach ($arr as $k => $row) {
+            $key = _sccp_install_scalar_str($k);
+            $out[$key] = is_array($row) ? $normalizeRow($row) : $row;
+        }
+        return $out;
+    };
+    $freePbxExts = $remap($freePbxExts);
+    $sccpExts = $remap($sccpExts);
+
+    // Build list of lines to create without array_diff_assoc (avoids array-to-string in PHP)
+    $linesToCreate = array();
+    foreach ($freePbxExts as $k => $freeRow) {
+        $keyStr = _sccp_install_scalar_str($k);
+        if (!isset($sccpExts[$keyStr])) {
+            $linesToCreate[$keyStr] = is_array($freeRow) ? $freeRow : array('accountcode' => '', 'label' => '');
+            continue;
+        }
+        $sccpRow = $sccpExts[$keyStr];
+        if (!is_array($freeRow) || !is_array($sccpRow)) {
+            $linesToCreate[$keyStr] = is_array($freeRow) ? $freeRow : array('accountcode' => '', 'label' => '');
+            continue;
+        }
+        $acMatch = (string)($freeRow['accountcode'] ?? '') === (string)($sccpRow['accountcode'] ?? '');
+        $lbMatch = (string)($freeRow['label'] ?? '') === (string)($sccpRow['label'] ?? '');
+        if (!$acMatch || !$lbMatch) {
+            $linesToCreate[$keyStr] = $freeRow;
+        }
+    }
 
     foreach ($linesToCreate as $key => $valArr) {
+        if (!is_array($valArr)) {
+            $valArr = array('accountcode' => '', 'label' => '');
+        }
+        $name = _sccp_install_scalar_str($key);
+        $accountcode = _sccp_install_scalar_str($valArr['accountcode'] ?? null);
+        $label = _sccp_install_scalar_str($valArr['label'] ?? null);
+        $name = (is_array($name) || !is_scalar($name)) ? '' : (string)$name;
+        $accountcode = (is_array($accountcode) || !is_scalar($accountcode)) ? '' : (string)$accountcode;
+        $label = (is_array($label) || !is_scalar($label)) ? '' : (string)$label;
+        $description = $label . ' <' . $name . '>';
         $stmt = $db->prepare("INSERT into sccpline (name, accountcode, description, label) VALUES (:name, :accountcode, :description, :label)");
-        $stmt->bindParam(':name',$key,\PDO::PARAM_STR);
-        $description = "{$valArr['label']} <{$key}>";
-        $stmt->bindParam(':accountcode',$valArr['accountcode'],\PDO::PARAM_STR);
-        $stmt->bindParam(':description',$description,\PDO::PARAM_STR);
-        $stmt->bindParam(':label',$valArr['label'],\PDO::PARAM_STR);
-        $stmt->execute();
-        if (DB::IsError($stmt)) {
-            die_freepbx(sprintf(_("Error inserting into sccpline. Command was: %s; error was: %s "), $stmt, $stmt->getMessage()));
+        $stmt->bindValue(':name', $name, \PDO::PARAM_STR);
+        $stmt->bindValue(':accountcode', $accountcode, \PDO::PARAM_STR);
+        $stmt->bindValue(':description', $description, \PDO::PARAM_STR);
+        $stmt->bindValue(':label', $label, \PDO::PARAM_STR);
+        if (!$stmt->execute()) {
+            $err = $stmt->errorInfo();
+            die_freepbx(sprintf(_("Error inserting into sccpline. Error was: %s "), (string)($err[2] ?? 'unknown')));
         }
     }
 }
@@ -877,10 +970,14 @@ function createBackUpConfig()
     outn("<li>" . _("Creating Config BackUp") . "</li>");
     $backup_files = array('extensions','extconfig','res_mysql', 'res_config_mysql','sccp','sccp_hardware','sccp_extensions');
     $backup_ext = array('_custom.conf', '_additional.conf','.conf');
-    $dir = $cnf_int->get('ASTETCDIR');
+    $dir = _sccp_install_scalar_str($cnf_int->get('ASTETCDIR'));
 
-    $fsql = $dir.'/sccp_backup_'.date("Ymd").'.sql';
-    $result = exec('mysqldump '.$amp_conf['AMPDBNAME'].' --password='.$amp_conf['AMPDBPASS'].' --user='.$amp_conf['AMPDBUSER'].' --single-transaction >'.$fsql);
+    $fsql = $dir . '/sccp_backup_' . date("Ymd") . '.sql';
+    $dbName = _sccp_install_scalar_str($amp_conf['AMPDBNAME'] ?? null);
+    $dbPass = _sccp_install_scalar_str($amp_conf['AMPDBPASS'] ?? null);
+    $dbUser = _sccp_install_scalar_str($amp_conf['AMPDBUSER'] ?? null);
+    $cmd = 'mysqldump --user=' . $dbUser . ' --password=' . $dbPass . ' ' . $dbName . ' --single-transaction >' . $fsql;
+    $result = exec($cmd);
 
     try {
         $zip = new \ZipArchive();
@@ -889,12 +986,15 @@ function createBackUpConfig()
         outn("<font color='red'>PHPx.x-zip not installed where x.x is the installed PHP version. Install it before continuing !</font>");
         die_freepbx();
     }
-    $filename = $dir . "/sccp_install_backup" . date("Ymdhis"). ".zip";
+    $filename = $dir . "/sccp_install_backup" . date("Ymdhis") . ".zip";
     if ($zip->open($filename, \ZIPARCHIVE::CREATE)) {
         foreach ($backup_files as $file) {
+            $file = (string)$file;
             foreach ($backup_ext as $b_ext) {
-                if (file_exists($dir . '/'.$file . $b_ext)) {
-                    $zip->addFile($dir . '/'.$file . $b_ext);
+                $b_ext = (string)$b_ext;
+                $path = $dir . '/' . $file . $b_ext;
+                if (file_exists($path)) {
+                    $zip->addFile($path);
                 }
             }
         }
@@ -903,10 +1003,12 @@ function createBackUpConfig()
         }
         $zip->close();
     } else {
-        outn("<li>" . _("Error Creating BackUp: ") . $filename ."</li>");
+        outn("<li>" . _("Error Creating BackUp: ") . (string)$filename . "</li>");
     }
-    unlink($fsql);
-    outn("<li>" . _("Config backup created: ") . $filename ."</li>");
+    if (is_file($fsql)) {
+        unlink($fsql);
+    }
+    outn("<li>" . _("Config backup created: ") . (string)$filename . "</li>");
 }
 
 function RenameConfig()
@@ -915,7 +1017,7 @@ function RenameConfig()
     global $cnf_int;
     $rename_files = array('sccp_hardware','sccp_extensions');
     $rename_ext = array('_custom.conf', '_additional.conf','.conf');
-    $dir = $cnf_int->get('ASTETCDIR');
+    $dir = _sccp_install_scalar_str($cnf_int->get('ASTETCDIR'));
     foreach ($rename_files as $file) {
         foreach ($rename_ext as $b_ext) {
             if (file_exists($dir . '/'.$file . $b_ext)) {
@@ -934,12 +1036,13 @@ function Setup_RealTime()
     $cnf_read = \FreePBX::LoadConfig();
 
     // Define required default settings based on FreePBX and system settings
-    $dir = $cnf_int->get('ASTETCDIR');
+    $dir = _sccp_install_scalar_str($cnf_int->get('ASTETCDIR'));
     $sys_mysql_socket = ini_get('pdo_mysql.default_socket');
-    $def_bd_config = array('dbhost' => $amp_conf['AMPDBHOST'],
-                            'dbname' => $amp_conf['AMPDBNAME'],
-                            'dbuser' => $amp_conf['AMPDBUSER'],
-                            'dbpass' => $amp_conf['AMPDBPASS'],
+    $def_bd_config = array(
+                            'dbhost' => _sccp_install_scalar_str($amp_conf['AMPDBHOST'] ?? null),
+                            'dbname' => _sccp_install_scalar_str($amp_conf['AMPDBNAME'] ?? null),
+                            'dbuser' => _sccp_install_scalar_str($amp_conf['AMPDBUSER'] ?? null),
+                            'dbpass' => _sccp_install_scalar_str($amp_conf['AMPDBPASS'] ?? null),
                             'dbport' => '3306',
                             'dbsock' => '/var/lib/mysql/mysql.sock',
                             'dbcharset'=>'utf8'
@@ -949,7 +1052,7 @@ function Setup_RealTime()
             $def_bd_config['dbsock'] = $sys_mysql_socket;
         }
     }
-    $def_bd_section = $amp_conf['AMPDBNAME'];
+    $def_bd_section = _sccp_install_scalar_str($amp_conf['AMPDBNAME'] ?? null);
     $def_ext_config = array('sccpdevice' => "mysql,{$def_bd_section},sccpdeviceconfig",'sccpline' => "mysql,{$def_bd_section},sccplineconfig");
 
     // Check extconfig file for correct connector values
@@ -1021,8 +1124,10 @@ function addDriver($sccp_compatible) {
     global $amp_conf;
     global $cnf_int;
     outn("<li>" . _("Adding driver ...") . "</li>");
-    $file = $amp_conf['AMPWEBROOT'] . '/admin/modules/core/functions.inc/drivers/Sccp.class.php';
-    $contents = "<?php include '/var/www/html/admin/modules/sccp_manager/sccpManClasses/Sccp.class.php.v{$sccp_compatible}'; ?>";
+    $ampWebroot = (string)($amp_conf['AMPWEBROOT'] ?? '');
+    $file = $ampWebroot . '/admin/modules/core/functions.inc/drivers/Sccp.class.php';
+    $sccpModulePath = $ampWebroot . '/admin/modules/sccp_manager/sccpManClasses/Sccp.class.php.v' . $sccp_compatible;
+    $contents = "<?php include " . var_export($sccpModulePath, true) . "; ?>";
     file_put_contents($file, $contents);
 }
 function checkTftpServer() {
@@ -1033,25 +1138,27 @@ function checkTftpServer() {
     global $extconfigs;
     global $thisInstaller;
     global $amp_conf;
-    $confDir = $cnf_int->get('ASTETCDIR');
+    $confDir = _sccp_install_scalar_str($cnf_int->get('ASTETCDIR'));
+    $ampWebroot = _sccp_install_scalar_str($amp_conf['AMPWEBROOT'] ?? '');
     $tftpRootPath = "";
     // put the rewrite rules into the required location
     if (file_exists("{$confDir}/sccpManagerRewrite.rules")) {
         rename("{$confDir}/sccpManagerRewrite.rules", "{$confDir}/sccpManagerRewrite.rules.bu");
     }
-    copy($amp_conf['AMPWEBROOT'] . '/admin/modules/sccp_manager/conf/mappingRulesHeader',"{$confDir}/sccpManagerRewrite.rules");
-    file_put_contents("{$confDir}/sccpManagerRewrite.rules", file_get_contents($amp_conf['AMPWEBROOT'] . '/admin/modules/sccp_manager/contrib/rewrite.rules'), FILE_APPEND);
+    copy($ampWebroot . '/admin/modules/sccp_manager/conf/mappingRulesHeader', "{$confDir}/sccpManagerRewrite.rules");
+    file_put_contents("{$confDir}/sccpManagerRewrite.rules", file_get_contents($ampWebroot . '/admin/modules/sccp_manager/contrib/rewrite.rules'), FILE_APPEND);
     file_put_contents("{$confDir}/sccpManagerRewrite.rules", "\n# Do not disable this rule - this is required by sccp_manager\nri ^(.+\.tlzz)?$ settings/\\1", FILE_APPEND);
     // TODO: add option to use external server
     $remoteFileName = ".sccp_manager_installer_probe_sentinel_temp".mt_rand(0, 9999999);
     $remoteFileContent = "# This is a test file created by Sccp_Manager. It can be deleted without impact";
-    $possibleFtpDirs = array('/srv', '/srv/tftp','/var/lib/tftp', '/tftpboot');
+    // Prefer /tftpboot (Sangoma OS / FreePBX typical TFTP root) when it exists and is writable
+    $possibleFtpDirs = array('/tftpboot', '/srv/tftp', '/srv', '/var/lib/tftp');
 
     // write a couple of sentinels to different distro tftp locations in the filesystem
     // TODO: Depending on distro, do we have write permissions
     foreach ($possibleFtpDirs as $dirToTest) {
         if (is_dir($dirToTest) && is_writable($dirToTest)) {
-            $tempFile = "${dirToTest}/{$remoteFileName}";
+            $tempFile = "{$dirToTest}/{$remoteFileName}";
             file_put_contents($tempFile, $remoteFileContent);
 
             // try to pull the written file through tftp.
@@ -1060,7 +1167,7 @@ function checkTftpServer() {
             if ($remoteFileContent == $thisInstaller->tftpReadTestFile($remoteFileName)) {
                 $tftpRootPath = $dirToTest;
                 outn("<li>" . _("Found ftp root dir at {$tftpRootPath}") . "</li>");
-                if ($settingsFromDb['tftp_path']['data'] != $tftpRootPath) {
+                if ((string)($settingsFromDb['tftp_path']['data'] ?? '') != $tftpRootPath) {
                     $settingsFromDb["tftp_path"] = array( 'keyword' => 'tftp_path', 'seq' => 2, 'type' => 0, 'data' => $tftpRootPath, 'systemdefault' => '');
                 }
                 // Found sentinel file. Remove it and exit loop
@@ -1091,9 +1198,14 @@ function checkTftpServer() {
     $settingsFromDb = $extconfigs->updateTftpStructure($settingsFromDb);
 
     foreach ($settingsFromDb as $settingToSave) {
-        $sql = "REPLACE INTO sccpsettings (keyword, data, seq, type, systemdefault) VALUES ('{$settingToSave['keyword']}', '{$settingToSave['data']}', {$settingToSave['seq']}, {$settingToSave['type']}, '{$settingToSave['systemdefault']}')";
+        $kw = (string)($settingToSave['keyword'] ?? '');
+        $data = (string)($settingToSave['data'] ?? '');
+        $seq = (int)($settingToSave['seq'] ?? 0);
+        $typ = (int)($settingToSave['type'] ?? 0);
+        $sysdef = (string)($settingToSave['systemdefault'] ?? '');
+        $sql = "REPLACE INTO sccpsettings (keyword, data, seq, type, systemdefault) VALUES (" . $db->quote($kw) . ", " . $db->quote($data) . ", {$seq}, {$typ}, " . $db->quote($sysdef) . ")";
         $results = $db->query($sql);
-        if (DB::IsError($results)) {
+        if ($results === false) {
             die_freepbx(_("Error updating sccpsettings. $sql"));
         }
     }
@@ -1113,7 +1225,7 @@ function getMasterFileList(string $tftpRootPath) {
     if (!$thisInstaller->getFileListFromProvisioner($tftpRootPath)) {
         outn("<li>" . _("Unable to fetch master file list from provisioner, installing local copy ...") . "</li>");
         // Cannot get file from internet, so use copy with this dist which may be older.
-        if (!copy($amp_conf['AMPWEBROOT'] . '/admin/modules/sccp_manager/contrib/masterFilesStructure.xml',"{$tftpRootPath}/masterFilesStructure.xml")) {
+        if (!copy((string)($amp_conf['AMPWEBROOT'] ?? '') . '/admin/modules/sccp_manager/contrib/masterFilesStructure.xml', "{$tftpRootPath}/masterFilesStructure.xml")) {
             return false;
         };
         return true;
@@ -1139,11 +1251,11 @@ function cleanUpSccpSettings() {
     if (!isset($settingsFromDb['sccp_compatible']['data'])) {
         outn(_("No previous version found "));
     } else {
-    outn(_("Found DB Schema : {$settingsFromDb['sccp_compatible']['data']}"));
+    outn(_("Found DB Schema : " . (string)($settingsFromDb['sccp_compatible']['data'] ?? '')));
     }
     // Check that required settings are initialised and update db and $settingsFromDb if not
     // Clean up sccpsettings to remove legacy values.
-    $xml_vars = $amp_conf['AMPWEBROOT'] . "/admin/modules/sccp_manager/conf/sccpgeneral.xml.v{$sccp_compatible}";
+    $xml_vars = (string)($amp_conf['AMPWEBROOT'] ?? '') . "/admin/modules/sccp_manager/conf/sccpgeneral.xml.v{$sccp_compatible}";
     $thisInstaller->xml_data = simplexml_load_file($xml_vars);
     $thisInstaller->initVarfromXml();
     foreach ( array_diff_key($settingsFromDb,$thisInstaller->sccpvalues) as $key => $valueArray) {
@@ -1233,23 +1345,24 @@ function cleanUpSccpSettings() {
     }
     $count = 0;
     foreach ($rowsToTest as $key => $valArr) {
-        if (empty($settingsFromDb[$key]['data'])) {
+        $dataVal = is_array($settingsFromDb[$key]['data'] ?? null) ? '' : (string)($settingsFromDb[$key]['data'] ?? '');
+        if ($dataVal === '') {
             continue;
         }
-        if (in_array("'{$settingsFromDb[$key]['data']}'", $valArr, true)) {
+        if (in_array("'{$dataVal}'", $valArr, true)) {
             continue;
         }
         // clear site setting so that will return to system defaults.
         // Try to convert based on change from on/off to yes/no.
-        if (in_array($settingsFromDb[$key]['data'], array('on','off'), true)) {
+        if (in_array($dataVal, array('on','off'), true)) {
             if (in_array("'yes'", $valArr, true)) {
-                $settingsFromDb[$key]['data'] = ($settingsFromDb[$key]['data'] = 'on') ? 'yes' : 'no';
+                $settingsFromDb[$key]['data'] = ($dataVal === 'on') ? 'yes' : 'no';
                 continue;
             }
         }
         // Test for case
-        if (in_array("'" . strtolower($settingsFromDb[$key]['data']) . "'", $valArr, true)) {
-            $settingsFromDb[$key]['data'] = strtolower($settingsFromDb[$key]['data']);
+        if (in_array("'" . strtolower($dataVal) . "'", $valArr, true)) {
+            $settingsFromDb[$key]['data'] = strtolower($dataVal);
             continue;
         }
         // No easy choices so reset to system default
@@ -1261,21 +1374,19 @@ function cleanUpSccpSettings() {
     $sql = "TRUNCATE sccpsettings";
     $results = $db->query($sql);
     foreach ( $settingsFromDb as $key =>$valueArray ) {
-        $sql = "REPLACE INTO sccpsettings
-                (keyword, seq, type, data, systemdefault)
-                    VALUES
-                ( '{$settingsFromDb[$key]['keyword']}',
-                  {$settingsFromDb[$key]['seq']},
-                  {$settingsFromDb[$key]['type']},
-                  '{$settingsFromDb[$key]['data']}',
-                  '{$settingsFromDb[$key]['systemdefault']}'
-                )";
+        $kw = (string)($settingsFromDb[$key]['keyword'] ?? '');
+        $seq = (int)($settingsFromDb[$key]['seq'] ?? 0);
+        $typ = (int)($settingsFromDb[$key]['type'] ?? 0);
+        $data = is_array($settingsFromDb[$key]['data'] ?? null) ? '' : (string)($settingsFromDb[$key]['data'] ?? '');
+        $sysdef = (string)($settingsFromDb[$key]['systemdefault'] ?? '');
+        $sql = "REPLACE INTO sccpsettings (keyword, seq, type, data, systemdefault) VALUES (" . $db->quote($kw) . ", {$seq}, {$typ}, " . $db->quote($data) . ", " . $db->quote($sysdef) . ")";
         $results = $db->query($sql);
     }
     // Need to load any existing sccp.conf so that retain softkeys section if exists.
     $sccp_conf_init = $thisInstaller->initialiseConfInit();
+    $astEtcDir = _sccp_install_scalar_str($cnf_int->get('ASTETCDIR'));
     // Now correct sccp.conf to replace any illegal settings passing $sccp_conf_init
-    $thisInstaller->createDefaultSccpConfig($settingsFromDb, $cnf_int->get('ASTETCDIR'), $sccp_conf_init);
+    $thisInstaller->createDefaultSccpConfig($settingsFromDb, $astEtcDir, $sccp_conf_init);
 
     // have to correct prior verion sccpline lists for allow/disallow and deny permit. Prior
     // versions used csl, but chan-sccp expects ; separated lists when returned by db.

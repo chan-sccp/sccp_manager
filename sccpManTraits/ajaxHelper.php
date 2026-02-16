@@ -48,7 +48,7 @@ trait ajaxHelper {
     public function ajaxHandler() {
         $request = $_REQUEST;
         $msg = array();
-        $cmd_id = $request['command'];
+        $cmd_id = $request['command'] ?? '';
         switch ($cmd_id) {
             case 'savesettings':
                 // Consolidate this into a separate method to improve legibility
@@ -84,7 +84,7 @@ trait ajaxHelper {
                     $res = $this->deleteDialPlan($get_file);
                     return array('status' => true, 'message' => 'Dial Template has been deleted ! ', 'table_reload' => true);
                 } else {
-                    return array('status' => false, 'message' => print_r($res));
+                    return array('status' => false, 'message' => _('No dial plan specified'));
                 }
                 break;
             // -------------------------------   Old device support - In the development---
@@ -135,16 +135,17 @@ trait ajaxHelper {
                 $msg = '';
                 $msgr = array();
                 $msgr[] = "Reset command sent to device(s) ";
+                $res = array('Response' => 'OK', 'data' => '');
                 if (!empty($request['name'])) {
                     foreach ($request['name'] as $idv) {
                         $msg = strpos($idv, 'SEP-');
                         if (!(strpos($idv, 'SEP') === false)) {
                             if ($cmd_id == 'reset_token') {
                                 $res = $this->aminterface->sccpDeviceReset($idv, 'tokenack');
-                                $msgr[] = $msg . ' ' . $res['Response'] . ' ' . $res['data'];
+                                $msgr[] = $msg . ' ' . ($res['Response'] ?? '') . ' ' . ($res['data'] ?? '');
                             } else {
                                 $res = $this->aminterface->sccpDeviceReset($idv, 'reset');
-                                $msgr[] = $msg . ' ' . $res['Response'] . ' ' . $res['data'];
+                                $msgr[] = $msg . ' ' . ($res['Response'] ?? '') . ' ' . ($res['data'] ?? '');
                             }
                         }
 
@@ -152,19 +153,19 @@ trait ajaxHelper {
                             $dev_list = $this->aminterface->sccp_get_active_device();
                             foreach ($dev_list as $key => $data) {
                                 if ($cmd_id == 'reset_token') {
-                                    if (($data['token'] == 'Rej') || ($data['status'] == 'Token ')) {
+                                    if ((isset($data['token']) && $data['token'] == 'Rej') || (isset($data['status']) && $data['status'] == 'Token ')) {
                                         $res = $this->aminterface->sccpDeviceReset($idv, 'tokenack');
                                         $msgr[] = 'Sent Token reset to :' . $key;
                                     }
                                 } else {
                                     $res = $this->aminterface->sccpDeviceReset($idv, 'reset');
-                                    $msgr[] = $res['Response'] . ' ' . $res['data'];
+                                    $msgr[] = ($res['Response'] ?? '') . ' ' . ($res['data'] ?? '');
                                 }
                             }
                         }
                     }
                 }
-                return array('status' => (($res['Response'] == 'Error')? false : true ), 'message' => $msgr, 'reload' => false, 'table_reload' => true);
+                return array('status' => ((isset($res['Response']) && $res['Response'] == 'Error') ? false : true), 'message' => $msgr, 'reload' => false, 'table_reload' => true);
                 break;
             case 'update_button_label':
                 $msg = '';
@@ -180,7 +181,7 @@ trait ajaxHelper {
                     }
                 }
                 $res = $this->updateSccpButtons($hw_list);
-                $msg .= $res['Response'] . (empty($res['data']) ? '' : ' raw data: ' . $res['data'] . ' ');
+                $msg .= ($res['Response'] ?? '') . (empty($res['data'] ?? '') ? '' : ' raw data: ' . ($res['data'] ?? '') . ' ');
                 return array('status' => true, 'message' => 'Update Buttons Labels Complete: ' . $msg, 'reload' => false, 'table_reload' => true);
             case 'model_add':
                 $save_settings = array();
@@ -226,11 +227,12 @@ trait ajaxHelper {
                 }
                 break;
             case 'getDeviceModel':
-                switch ($request['type']) {
+                $req_type = $request['type'] ?? '';
+                switch ($req_type) {
                     case 'all':
                     case 'extension':
                     case 'enabled':
-                        $devices = $this->getSccpModelInformation($request['type'], $validate = true);
+                        $devices = $this->getSccpModelInformation($req_type, $validate = true);
                         break;
                 }
                 if (empty($devices)) {
@@ -271,30 +273,68 @@ trait ajaxHelper {
                 $keyl = 'default';
                 foreach ($this->aminterface->sccp_list_keysets() as $keyl => $vall) {
                     $result[$i]['softkeys'] = $keyl;
-                    if ($keyl == 'default') {
-                        foreach ($this->extconfigs->getExtConfig('keyset') as $key => $value) {
-                            $result[$i][$key] = str_replace(',', '<br>', $value);
-                        }
+                    error_log("ajaxHelper: Processing keyset '$keyl' with data: " . print_r($vall, true));
+                    
+                    // Use AMI data if available, otherwise fall back to config
+                    $softkeyData = array();
+                    error_log("ajaxHelper: Checking data type for '$keyl': " . gettype($vall) . ", is_array=" . (is_array($vall) ? 'true' : 'false') . ", empty=" . (empty($vall) ? 'true' : 'false'));
+                    
+                    if (is_array($vall) && !empty($vall)) {
+                        // Use AMI data directly
+                        $softkeyData = $vall;
+                        error_log("ajaxHelper: Using AMI data for keyset '$keyl'");
                     } else {
-                        foreach ($this->getMyConfig('softkeyset', $keyl) as $key => $value) {
-                            $result[$i][$key] = str_replace(',', '<br>', $value);
+                        // Fallback to config data
+                        if ($keyl == 'default') {
+                            $softkeyData = $this->extconfigs->getExtConfig('keyset');
+                            error_log("ajaxHelper: Using extconfigs data for keyset '$keyl'");
+                        } else {
+                            $softkeyData = $this->getMyConfig('softkeyset', $keyl);
+                            error_log("ajaxHelper: Using getMyConfig data for keyset '$keyl'");
+                        }
+                    }
+                    
+                    // Process the softkey data
+                    foreach ($softkeyData as $key => $value) {
+                        if (is_array($vall) && !empty($vall)) {
+                            // For AMI data, use array_filter and trim as requested for PHP 8.3
+                            if (is_string($value) && strpos($value, ',') !== false) {
+                                $array = array_filter(array_map('trim', explode(',', $value)));
+                                $result[$i][$key] = implode('<br>', $array);
+                            } else {
+                                $result[$i][$key] = (string)$value;
+                            }
+                        } else {
+                            // For config data, handle newlines first
+                            if (is_string($value) && strpos($value, "\n") !== false) {
+                                // Use array_filter and trim as requested for PHP 8.3
+                                $array = array_filter(array_map('trim', explode("\n", $value)));
+                                $cleanValue = implode(',', $array);
+                                $result[$i][$key] = str_replace(',', '<br>', $cleanValue);
+                            } else {
+                                $result[$i][$key] = str_replace(',', '<br>', (string)$value);
+                            }
                         }
                     }
 
                     $i++;
                 }
+                
+                // Debug: Log the final result before returning
+                error_log("ajaxHelper: Final result before return: " . print_r($result, true));
                 return $result;
                 break;
             case 'getExtensionGrid':
-                $lineList = $this->dbinterface->getSccpDeviceTableData($request['type']);
+                $lineList = $this->dbinterface->getSccpDeviceTableData($request['type'] ?? '');
                 if (empty($lineList)) {
                     return array();
                 }
                 $activeDevices = $this->aminterface->sccp_get_active_device();
                 $uniqueLineList = array();
                 foreach ($lineList as $key => &$lineArr) {
-                    if (array_key_exists($lineArr['mac'], $activeDevices)) {
-                        $lineArr['line_status'] = "{$activeDevices[$lineArr['mac']]['status']} | {$activeDevices[$lineArr['mac']]['act']}";
+                    $act = $this->sccpFindActiveDeviceByName($activeDevices, $lineArr['mac'] ?? '');
+                    if (!empty($act)) {
+                        $lineArr['line_status'] = ($act['status'] ?? '') . ' | ' . ($act['act'] ?? '');
                     }
                     if (array_key_exists($lineArr['name'], $uniqueLineList)) {
                         $lineList[$uniqueLineList[$lineArr['name']]]['mac'] .= '<br>' . $lineArr['mac'];
@@ -310,24 +350,56 @@ trait ajaxHelper {
             case 'getPhoneGrid':
                 $dbDevices = array();
                 // Find all devices defined in the database.
-                $dbDevices = $this->dbinterface->getSccpDeviceTableData('phoneGrid', array('type' => $request['type']));
+                $req_type = $request['type'] ?? '';
+                $dbDevices = $this->dbinterface->getSccpDeviceTableData('phoneGrid', array('type' => $req_type));
 
                 // Return if only interested in SIP devices
-                if ($request['type'] == 'cisco-sip') {
+                if ($req_type == 'cisco-sip') {
                     return $dbDevices;     //this may be empty
                 }
-                // Find all devices currently connected
+
+                // When view returns empty button (e.g. profileid=1 but user has no buttons), show device's own buttons so Line column is correct
+                foreach ($dbDevices as &$dev_id) {
+                    if (trim((string)($dev_id['button'] ?? '')) === '') {
+                        $btns = $this->dbinterface->getSccpDeviceTableData('get_sccpdevice_buttons', array('id' => $dev_id['name']));
+                        if (!empty($btns) && is_array($btns)) {
+                            $parts = array();
+                            foreach ($btns as $b) {
+                                $parts[] = implode(',', array(
+                                    $b['buttontype'] ?? '',
+                                    $b['name'] ?? '',
+                                    $b['options'] ?? ''
+                                ));
+                            }
+                            $dev_id['button'] = implode(';', $parts);
+                        }
+                    }
+                    // When description is empty (e.g. profileid=1 and user has no description), show device's own Device Label
+                    if (trim((string)($dev_id['description'] ?? '')) === '') {
+                        $row = $this->dbinterface->getSccpDeviceTableData('get_sccpdevice_byid', array('id' => $dev_id['name']));
+                        if (!empty($row['description'])) {
+                            $dev_id['description'] = $row['description'];
+                        }
+                    }
+                }
+                unset($dev_id);
+
+                // Find all devices currently connected (AMI keys by MAC; match case-insensitively with DB name)
                 $activeDevices = $this->aminterface->sccp_get_active_device();
 
                 foreach ($dbDevices as &$dev_id) {
-                    if (!empty($activeDevices[$dev_id['name']])) {
+                    $act = $this->sccpFindActiveDeviceByName($activeDevices, $dev_id['name'] ?? '');
+                    if (!empty($act)) {
                         // Device is in db and is connected
-                        $dev_id['description'] = $activeDevices[$dev_id['name']]['descr'];
-                        $dev_id['status'] = $activeDevices[$dev_id['name']]['status'];
-                        $dev_id['address'] = $activeDevices[$dev_id['name']]['address'];
+                        $dev_id['description'] = $act['descr'] ?? $dev_id['description'];
+                        $dev_id['status'] = $act['status'] ?? 'OK';
+                        $dev_id['address'] = $act['address'] ?? $dev_id['address'];
                         $dev_id['new_hw'] = 'N';
-                        // No further action required on this active device
-                        unset($activeDevices[$dev_id['name']]);
+                        // Remove from active list so we don't treat it as "new" below (use same key as in activeDevices)
+                        $usedKey = $this->sccpActiveDeviceKeyUsed($activeDevices, $dev_id['name'] ?? '');
+                        if ($usedKey !== '') {
+                            unset($activeDevices[$usedKey]);
+                        }
                     }
                 }
                 unset($dev_id); // unset reference.
@@ -554,97 +626,169 @@ trait ajaxHelper {
     public function getFilesFromProvisioner($request) {
         $filesToGet = array();
         $totalFiles = 0;
+        $srcDir = array();
+        $dstDir = array();
         $provisionerUrl = "https://github.com/dkgroot/provision_sccp/raw/master/";
-        // TODO: Maybe should always fetch to ensure have latest, backing up old version
-        if (!file_exists("{$this->sccppath['tftp_path']}/masterFilesStructure.xml")) {
-            if (!$this->getFileListFromProvisioner($this->sccppath['tftp_path'])) {
-                return array('status' => false,
-                    'message' => "{$provisionerUrl}tools/tftpbootFiles.xml cannot be found. Check your internet connection, and that this path exists",
-                    'reload' => false);
-            }
+        $tftpPath = trim((string)($this->sccppath['tftp_path'] ?? ''));
+        $masterXml = $tftpPath === '' ? '' : $tftpPath . '/masterFilesStructure.xml';
+
+        if ($tftpPath === '') {
+            return array('status' => false,
+                'message' => 'TFTP path is not configured. Set it in SCCP Manager → Advanced (TFTP path).',
+                'reload' => false);
         }
-        $tftpBootXml = simplexml_load_file("{$this->sccppath['tftp_path']}/masterFilesStructure.xml");
+
+        // Always refresh masterFilesStructure.xml when user attempts to download (firmware/locale/country)
+        $this->getFileListFromProvisioner($tftpPath);
+
+        $tftpBootXml = @simplexml_load_file($masterXml);
+        if ($tftpBootXml === false) {
+            $hint = array();
+            if ($tftpPath === '') {
+                $hint[] = 'TFTP path is not set in module settings.';
+            } elseif (!is_dir($tftpPath)) {
+                $hint[] = 'TFTP directory does not exist: ' . $tftpPath;
+            } elseif (!is_writable($tftpPath)) {
+                $hint[] = 'TFTP directory is not writable by the web server: ' . $tftpPath . ' (e.g. chown www-data or chmod 775).';
+            } else {
+                $hint[] = 'Server could not fetch from GitHub (https://github.com/dkgroot/provision_sccp) or write the file.';
+            }
+            $hint[] = 'Ensure the server can reach github.com and that the TFTP path exists and is writable.';
+            return array('status' => false,
+                'message' => 'Could not load masterFilesStructure.xml. ' . implode(' ', $hint),
+                'reload' => false);
+        }
 
         switch ($request['type']) {
             case 'firmware':
-                $device = $request['device'];
+                $device = $request['device'] ?? '';
                 $firmwareDir = $tftpBootXml->xpath("//Directory[@name='firmware']");
+                if (empty($firmwareDir)) {
+                    return array('status' => false, 'message' => 'Firmware directory not found in master file list', 'reload' => false);
+                }
                 $result = $firmwareDir[0]->xpath("//Directory[@name='{$device}']");
-                $filesToGet['firmware'] = (array)$result[0]->FileName;
+                if (empty($result)) {
+                    return array('status' => false, 'message' => "Device '{$device}' not found in firmware list", 'reload' => false);
+                }
+                $filesToGet['firmware'] = $this->normalizeFileNameList($result[0]->FileName);
                 $totalFiles += count($filesToGet['firmware']);
-                $srcDir['firmware'] = $provisionerUrl . (string)$result[0]->DirectoryPath;
-                $dstDir['firmware'] = "{$this->sccppath['tftp_firmware_path']}/{$device}";
-
+                $srcDir['firmware'] = $provisionerUrl . (string)($result[0]->DirectoryPath ?? '');
+                $dstDir['firmware'] = ($this->sccppath['tftp_firmware_path'] ?? '') . "/{$device}";
                 $msg = "Firmware for {$device} has been successfully downloaded";
                 break;
             case 'locale':
-                $language = $request['locale'];
-                // Get locales
+                $language = $request['locale'] ?? '';
                 $localeDir = $tftpBootXml->xpath("//Directory[@name='languages']");
+                if (empty($localeDir)) {
+                    return array('status' => false, 'message' => 'Languages directory not found in master file list', 'reload' => false);
+                }
                 $result = $localeDir[0]->xpath("//Directory[@name='{$language}']");
-                $filesToGet['language'] = (array)$result[0]->FileName;
+                if (empty($result)) {
+                    return array('status' => false, 'message' => "Locale '{$language}' not found", 'reload' => false);
+                }
+                $filesToGet['language'] = $this->normalizeFileNameList($result[0]->FileName);
                 $totalFiles += count($filesToGet['language']);
-                $srcDir['language'] = $provisionerUrl . (string)$result[0]->DirectoryPath;
-                $dstDir['language'] = "{$this->sccppath['tftp_lang_path']}/{$language}";
-
-                // Get countries. Country is a substring of locale with exception of korea
+                $srcDir['language'] = $provisionerUrl . (string)($result[0]->DirectoryPath ?? '');
+                $dstDir['language'] = ($this->sccppath['tftp_lang_path'] ?? '') . "/{$language}";
                 $country = explode('_', $language);
                 array_shift($country);
                 $countryName = array_shift($country);
-                while (count($country)>=1) {
+                while (count($country) >= 1) {
                     $countryName .= '_' . array_shift($country);
                 }
                 $msg = "{$language} Locale and Country tones have been successfully downloaded";
-                //fall through intentionally to also get country files
+                // fall through to also get country files
 
             case 'country':
                 if ($totalFiles == 0) {
-                    //Request is for countries; if >0, have fallen through from locale
-                    $countryName = $request['country'];
+                    $countryName = $request['country'] ?? '';
                     $msg = "{$countryName} country tones have been successfully downloaded";
                 }
-
                 $result = $tftpBootXml->xpath("//Directory[@name='{$countryName}']");
-                $filesToGet['country'] = (array)$result[0]->FileName;
+                if (empty($result)) {
+                    return array('status' => false, 'message' => "Country '{$countryName}' not found in master file list", 'reload' => false);
+                }
+                $filesToGet['country'] = $this->normalizeFileNameList($result[0]->FileName);
                 $totalFiles += count($filesToGet['country']);
-                $srcDir['country'] = $provisionerUrl . (string)$result[0]->DirectoryPath;
-                $dstDir['country'] = "{$this->sccppath['tftp_countries_path']}/{$countryName}";
+                $srcDir['country'] = $provisionerUrl . (string)($result[0]->DirectoryPath ?? '');
+                $dstDir['country'] = ($this->sccppath['tftp_countries_path'] ?? '') . "/{$countryName}";
+                break;
+            case 'settings':
+                $settingsDir = $tftpBootXml->xpath("//Directory[@name='settings']");
+                if (empty($settingsDir)) {
+                    return array('status' => false, 'message' => 'Settings directory not found in master file list', 'reload' => false);
+                }
+                $filesToGet['settings'] = $this->normalizeFileNameList($settingsDir[0]->FileName);
+                $totalFiles += count($filesToGet['settings']);
+                $srcDir['settings'] = $provisionerUrl . (string)($settingsDir[0]->DirectoryPath ?? '');
+                $dstDir['settings'] = $this->sccppath['tftp_store_path'] ?? ($tftpPath . '/settings');
+                $msg = _('Settings files have been successfully downloaded');
+                break;
+            case 'ringtones':
+                $ringtonesDir = $tftpBootXml->xpath("//Directory[@name='ringtones']");
+                if (empty($ringtonesDir)) {
+                    return array('status' => false, 'message' => 'Ringtones directory not found in master file list', 'reload' => false);
+                }
+                $filesToGet['ringtones'] = $this->normalizeFileNameList($ringtonesDir[0]->FileName);
+                $totalFiles += count($filesToGet['ringtones']);
+                $srcDir['ringtones'] = $provisionerUrl . (string)($ringtonesDir[0]->DirectoryPath ?? '');
+                $dstDir['ringtones'] = $this->sccppath['tftp_ringtones_path'] ?? (rtrim($tftpPath, '/') . '/ringtones');
+                $msg = _('Ringtones have been successfully downloaded');
                 break;
             default:
                 return array('status' => false, 'message' => 'Invalid request', 'reload' => false);
-                break;
         }
-        // Now get the files
         $filesRetrieved = 0;
-        foreach (array('language','country', 'firmware') as $section){
-            if (!isset($dstDir[$section])) {
-                // No request for this section
+        foreach (array('language', 'country', 'firmware', 'settings', 'ringtones') as $section) {
+            if (!isset($dstDir[$section], $filesToGet[$section], $srcDir[$section])) {
                 continue;
             }
-            $srcDir = $srcDir[$section];
-            $dstDir = $dstDir[$section];
-            if (!is_dir($dstDir)) {
-                mkdir($dstDir, 0755);
+            $srcBase = rtrim($srcDir[$section], '/');
+            $dstBase = $dstDir[$section];
+            if (!is_dir($dstBase)) {
+                @mkdir($dstBase, 0755, true);
             }
             foreach ($filesToGet[$section] as $srcFile) {
-                try {
-                  file_put_contents("{$dstDir}/{$srcFile}",
-                      file_get_contents($srcDir. $srcFile));
-                } catch (\Exception $e) {
+                $srcFile = (string)$srcFile;
+                $fileUrl = $srcBase . '/' . $srcFile;
+                $destPath = $dstBase . '/' . $srcFile;
+                if (!$this->fetchUrlToFile($fileUrl, $destPath)) {
+                    $permHint = is_dir($dstBase) && !is_writable($dstBase)
+                        ? 'Directory is not writable: ' . $dstBase
+                        : 'Ensure directory exists and is writable: ' . $dstBase;
                     return array('status' => false,
-                        'message' => "{$countriesSrcDir}{$srcFile} cannot be found. Check your internet connection, and that this path exists",
+                        'message' => 'Download failed: ' . $srcFile . '. ' . $permHint . '. Check connectivity to github.com.',
                         'reload' => false);
                 }
-                $filesRetrieved ++;
-                $percentComplete = $filesRetrieved *100 / $totalFiles;
-                $data = "{$percentComplete},";
-                echo $data;
-                ob_flush();
+                $filesRetrieved++;
+                $percentComplete = $totalFiles > 0 ? ($filesRetrieved * 100 / $totalFiles) : 100;
+                echo $percentComplete . ",";
+                if (function_exists('ob_flush')) {
+                    ob_flush();
+                }
                 flush();
             }
         }
-
         return array('status' => true, 'message' => $msg, 'reload' => true);
+    }
+
+    /**
+     * Normalize SimpleXML FileName node(s) to array of string file names.
+     */
+    private function normalizeFileNameList($fileNameNode): array {
+        if ($fileNameNode === null) {
+            return array();
+        }
+        $arr = (array)$fileNameNode;
+        $out = array();
+        foreach ($arr as $v) {
+            if (is_object($v)) {
+                $out[] = (string)$v;
+            } else {
+                $out[] = (string)$v;
+            }
+        }
+        return $out;
     }
 
     function saveSccpDevice($get_settings, $validateonly = false) {
@@ -694,31 +838,32 @@ trait ajaxHelper {
                         );
                     // TODO: May be other exceptions so use switch. Historically this is the only one handled
                     if (!empty($get_settings["{$hdr_prefix}devlang"])) {
+                        $hw_type = $get_settings['sccp_hw_type'] ?? '';
                         switch ($get_settings["{$hdr_prefix}devlang"]) {
                             case 'Russian_Russian_Federation':
-                                $value = (in_array($get_settings['sccp_hw_type'], $nonJavaPhones, true)) ? 'CP1251' : 'utf-8';
+                                $value = (in_array($hw_type, $nonJavaPhones, true)) ? 'CP1251' : 'utf-8';
                                 break;
                             default:
-                                $value = (in_array($get_settings['sccp_hw_type'], $nonJavaPhones, true)) ? 'ISO8859-1' : 'utf-8';
+                                $value = (in_array($hw_type, $nonJavaPhones, true)) ? 'ISO8859-1' : 'utf-8';
                                 break;
                         }
                     }
                     break;
                 default:
                     // handle vendor prefix
-                    if (!empty($get_settings["${hdr_vendPrefix}${key}"])) {
-                        $value = $get_settings["${hdr_vendPrefix}${key}"];
+                    if (!empty($get_settings["{$hdr_vendPrefix}{$key}"])) {
+                        $value = $get_settings["{$hdr_vendPrefix}{$key}"];
                     }
                     // handle array prefix
-                    if (!empty($get_settings["${hdr_arprefix}${key}"])) {
+                    if (!empty($get_settings["{$hdr_arprefix}{$key}"])) {
                         // Only 3 types of array returned permit,deny, setvar
                         $arr_data = '';
                         $arr_clear = false;
                         $output = array();
-                        foreach ($get_settings["${hdr_arprefix}${key}"] as $netValue) {
+                        foreach ($get_settings["{$hdr_arprefix}{$key}"] as $netValue) {
                             switch ($key) {
                                 case 'permit':
-                                case 'deny';
+                                case 'deny':
                                     // Now have an array of settings each with keys net and Mask
                                     // TODO: This needs to be optimised
                                     //foreach ($valueArr as $netValue) {
@@ -759,9 +904,17 @@ trait ajaxHelper {
         // Save this device.
         $this->dbinterface->write('sccpdevice', $save_settings, 'replace');
         // Retrieve the phone buttons from $_REQUEST ($get_settings) and write back to
-        // update sccpdeviceconfig via Trigger
-        $save_buttons = $this->getPhoneButtons($get_settings, $name_dev, $hw_type);
-        $this->dbinterface->write('sccpbuttons', $save_buttons, $update_hw, '', $name_dev);
+        // update sccpdeviceconfig via Trigger. reftype must be 'sccpdevice'|'sccpuser'|'sipdevice', not model id.
+        $save_buttons = $this->getPhoneButtons($get_settings, $name_dev, 'sccpdevice');
+        try {
+            $this->dbinterface->write('sccpbuttons', $save_buttons, $update_hw, '', $name_dev);
+        } catch (\Throwable $e) {
+            $msg = $e->getMessage();
+            if (strpos($msg, 'line does not exist') !== false || strpos($msg, 'SCCP Lines') !== false) {
+                return array('status' => false, 'message' => $msg);
+            }
+            throw $e;
+        }
         // Create new XML for this device, and then reset or restart the device
         // so that it loads the file from TFT.
         $msg = "Device Saved";
@@ -772,7 +925,7 @@ trait ajaxHelper {
             $toastFlag = 'warning';
         };
         $hash = '#sipdevice';
-        if ($get_settings['sccp_device_typeid'] != 'sipdevice') {
+        if ((isset($get_settings['sccp_device_typeid']) ? $get_settings['sccp_device_typeid'] : 'sccpdevice') != 'sipdevice') {
             $hash = '#sccpdevice';
             // cannot restart SIP device via chan-sccp.
             if ($hw_id == 'new') {
@@ -783,6 +936,52 @@ trait ajaxHelper {
         }
         $search = '?display=sccp_phone';
         return array('status' => true, 'message' => $msg, 'reload' => true, 'toastFlag' => $toastFlag, 'search' => $search, 'hash' => $hash);
+    }
+
+    /**
+     * Find active device entry by name/MAC with case-insensitive match (AMI and DB may differ in case).
+     * @param array $activeDevices result of sccp_get_active_device() (keyed by MAC)
+     * @param string $name device name or MAC from DB
+     * @return array|null active device row or null
+     */
+    private function sccpFindActiveDeviceByName(array $activeDevices, $name)
+    {
+        if ($name === '' || $name === null) {
+            return null;
+        }
+        $name = (string) $name;
+        if (isset($activeDevices[$name]) && is_array($activeDevices[$name])) {
+            return $activeDevices[$name];
+        }
+        foreach ($activeDevices as $key => $row) {
+            if (is_array($row) && strcasecmp((string) $key, $name) === 0) {
+                return $row;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Return the key used in $activeDevices for the given name (for unset after match).
+     * @param array $activeDevices result of sccp_get_active_device()
+     * @param string $name device name or MAC from DB
+     * @return string key in $activeDevices or ''
+     */
+    private function sccpActiveDeviceKeyUsed(array $activeDevices, $name)
+    {
+        if ($name === '' || $name === null) {
+            return '';
+        }
+        $name = (string) $name;
+        if (array_key_exists($name, $activeDevices)) {
+            return $name;
+        }
+        foreach (array_keys($activeDevices) as $key) {
+            if (strcasecmp((string) $key, $name) === 0) {
+                return $key;
+            }
+        }
+        return '';
     }
 }
 ?>

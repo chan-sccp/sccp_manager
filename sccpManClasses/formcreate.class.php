@@ -4,7 +4,34 @@ namespace FreePBX\modules\Sccp_manager;
 
 class formcreate
 {
-    use \FreePBX\modules\Sccp_Manager\sccpManTraits\helperFunctions;
+    use \FreePBX\modules\Sccp_manager\sccpManTraits\helperFunctions;
+
+    /** Escape for HTML attribute/text (XSS prevention). */
+    private static function h($s) {
+        return htmlspecialchars(self::safeStr($s), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+    }
+
+    /** Convert any value to string (avoids "Array to string conversion" for arrays/SimpleXML). */
+    private static function safeStr($v) {
+        if ($v === null || $v === '') {
+            return '';
+        }
+        if (is_array($v)) {
+            return implode(' ', $v);
+        }
+        if (is_object($v)) {
+            if (method_exists($v, '__toString')) {
+                return (string)$v;
+            }
+            return implode('', (array)$v);
+        }
+        return (string)$v;
+    }
+
+    /** @var string */
+    public $buttonDefLabel = 'chan-sccp';
+    /** @var string */
+    public $buttonHelpLabel = 'site';
 
     public function __construct($parent_class = null) {
         $this->buttonDefLabel = 'chan-sccp';
@@ -19,21 +46,25 @@ class formcreate
             $this->buttonHelpLabel = 'device';
         }
         $usingSysDefaults = true;
+        // Normalise SimpleXML to string to avoid "Array to string conversion"
+        $child->help = self::safeStr($child->help ?? '');
+        $child->meta_help = self::safeStr($child->meta_help ?? '');
+        $child->class = self::safeStr($child->class ?? '');
+        $child->nameseparator = self::safeStr($child->nameseparator ?? '');
         // if there are multiple inputs, take the first for res_id and shortId
-        $shortId = (string)$child->input[0]->name;
-        $res_id = $npref.$shortId;
-        if (!empty($metainfo[$shortId])) {
-            if ($child->meta_help == '1' || $child->help == 'Help!') {
-                $child->help = $metainfo[$shortId];
+        $shortId = self::safeStr($child->input[0]->name ?? '');
+        $res_id = $npref . $shortId;
+        if (!empty($metainfo[$shortId] ?? null)) {
+            $helpStr = self::safeStr($child->help);
+            if (self::safeStr($child->meta_help) === '1' || $helpStr === 'Help!') {
+                $h = $metainfo[$shortId] ?? $helpStr;
+                $child->help = self::safeStr($h);
             }
         }
 
         // --- Add Hidden option
-        $res_sec_class ='';
-        if (!empty($child ->class)) {
-            $res_sec_class = (string)$child ->class;
-        }
-        if (empty($child->nameseparator)) {
+        $res_sec_class = $child->class !== '' ? $child->class : '';
+        if (trim($child->nameseparator) === '') {
             $child->nameseparator = ' / ';
         }
 
@@ -46,7 +77,7 @@ class formcreate
                         <i class="fa fa-question-circle fpbx-help-icon" data-for="<?php echo $res_id; ?>"></i>
                     </div>
         <?php
-                    if (!empty($sccp_defaults[$shortId]['systemdefault'])) {
+                    if (!empty($sccp_defaults[$shortId]['systemdefault'] ?? '')) {
                         // There is a system default, so add button to customise or reset
                         //-- Start include of defaults button --
                         echo "<div class=col-md-3>";
@@ -55,32 +86,31 @@ class formcreate
         // Can have multiple inputs for a field which are displayed with a separator
         $i = 0;
         foreach ($child->xpath('input') as $value) {
-            $res_n =  (string)$value->name;
+            $res_n = self::safeStr($value->name ?? '');
             $res_name = $npref . $res_n;
-            //if (!empty($fvalues[$res_n])) {
-            $value->value = $fvalues[$res_n]['data'];
-            if (!empty($fvalues[$res_n]['data'])) {
-                if ($sccp_defaults[$res_n]['systemdefault'] != $fvalues[$res_n]['data']) {
+            $fval = $fvalues[$res_n] ?? array();
+            $raw = $fval['data'] ?? '';
+            $fval_data = self::safeStr($raw);
+            $value->value = $fval_data;
+            if ($fval_data !== '') {
+                if (self::safeStr($sccp_defaults[$res_n]['systemdefault'] ?? '') !== $fval_data) {
                     $usingSysDefaults = false;
                 }
             }
-            if (empty($value->type)) {
-                $value->type = 'text';
-            }
-            if (empty($value->class)) {
-                $value->class = 'form-control';
-            }
+            $value->type = self::safeStr($value->type ?? '') ?: 'text';
+            $value->class = self::safeStr($value->class ?? '') ?: 'form-control';
             if ($i > 0) {
-                echo $child->nameseparator;
+                echo self::safeStr($child->nameseparator);
             }
             // Output current value
-            if (empty($value->value)) {
-                echo "{$res_n} has not been set";
+            if ($fval_data === '') {
+                echo self::h($res_n) . " has not been set";
+            } else {
+                echo self::h($fval_data);
             }
-            echo $value->value;
-            $i ++;
+            $i++;
         }
-        if (!empty($sccp_defaults[$shortId]['systemdefault'])) {
+        if (!empty($sccp_defaults[$shortId]['systemdefault'] ?? '')) {
 
         ?>
                     </div>
@@ -94,14 +124,14 @@ class formcreate
                                 echo "class=sccp-edit :checked ";
                             } else {
                                 // reverting to chan-sccp default values
-                                echo "class=sccp-restore data-default={$sccp_defaults[$res_n]['systemdefault']} ";
+                                echo "class=sccp-restore data-default=" . ($sccp_defaults[$res_n]['systemdefault'] ?? '') . " ";
                             }
                             ?>
                         >
                         <label
                             <?php
                             echo "for=usedefault_{$res_id} >";
-                            echo ($usingSysDefaults) ? "Customise" : "Use {$this->buttonDefLabel} defaults";
+                            echo ($usingSysDefaults) ? _("Customise") : sprintf(_("Use %s defaults"), $this->buttonDefLabel);
                             ?>
                         </label>
 
@@ -112,7 +142,7 @@ class formcreate
             <div class="row" id="edit_<?php echo $res_id; ?>" style="display: none">
                 <div class="form-group <?php echo $res_sec_class; ?>">
                     <div class="col-md-3">
-                        <i><?php echo "Enter new {$this->buttonHelpLabel} value for {$shortId}"; ?></i>
+                        <i><?php echo sprintf(_("Enter new %s value for %s"), $this->buttonHelpLabel, $shortId); ?></i>
                     </div>
 
                     <!-- Finish include of defaults button -->
@@ -131,12 +161,12 @@ class formcreate
                             if (empty($res_id)) {
                                 $res_id = $res_name;
                             }
-                            if (!empty($fvalues[$res_n]['data'])) {
-                                $value->value = $fvalues[$res_n]['data'];
+                            if (!empty(($fvalues[$res_n] ?? [])['data'] ?? null)) {
+                                $value->value = ($fvalues[$res_n] ?? [])['data'] ?? '';
                             }
                             // Default to chan-sccp defaults, not xml defaults if reverting to defaults or empty
                             if ((empty($value->value)) || ($usingSysDefaults)) {
-                                $value->value = $sccp_defaults[$res_n]['systemdefault'];
+                                $value->value = $sccp_defaults[$res_n]['systemdefault'] ?? '';
                             }
                             if (empty($value->type)) {
                                 $value->type = 'text';
@@ -147,7 +177,7 @@ class formcreate
                             if ($i > 0) {
                                 echo $child->nameseparator;
                             }
-                            echo '<input type="' . $value->type . '" class="' . $value->class . '" id="' . $res_id . '" name="' . $res_name . '" value="' . $value->value.'"';
+                            echo '<input type="' . self::h($value->type) . '" class="' . self::h($value->class) . '" id="' . self::h($res_id) . '" name="' . self::h($res_name) . '" value="' . self::h($value->value) . '"';
                             if (isset($value->options)) {
                                 foreach ($value->options ->attributes() as $optkey => $optval) {
                                     echo  ' '.$optkey.'="'.$optval.'"';
@@ -176,16 +206,18 @@ class formcreate
     }
 
     function addElementIED($child, $fvalues, $sccp_defaults,$npref, $napref) {
-        //$Sccp_manager = \FreePBX::create()->Sccp_manager;
-        // IED fields are arrays of networks and masks, or ip and ports.
+        $child->help = self::safeStr($child->help ?? '');
+        $child->meta_help = self::safeStr($child->meta_help ?? '');
         $res_input = '';
         $res_value = '';
         $opt_at = array();
-        $res_n =  (string)$child->name;
+        $res_n = self::safeStr($child->name ?? '');
 
-        if (!empty($metainfo[$res_n])) {
-            if ($child->meta_help == '1' || $child->help == 'Help!') {
-                $child->help = $metaInfo[$res_n];
+        if (!empty($metainfo[$res_n] ?? null)) {
+            $helpStr = self::safeStr($child->help);
+            if (self::safeStr($child->meta_help) === '1' || $helpStr === 'Help!') {
+                $h = $metainfo[$res_n] ?? $helpStr;
+                $child->help = self::safeStr($h);
             }
         }
     //        $res_value
@@ -199,14 +231,13 @@ class formcreate
 
         // fvalues are current settings - the encoding depends on where the data is
         // coming from: IED fields in sccpsettings are json, elsewhere they are ; delimited.
-        if (!empty($fvalues[$res_n])) {
-            if (!empty($fvalues[$res_n]['data'])) {
-                $res_value = $this->convertCsvToArray($fvalues[$res_n]['data']);
-            }
+        $fval = $fvalues[$res_n] ?? array();
+        if (!empty($fval['data'] ?? null)) {
+            $res_value = $this->convertCsvToArray($fval['data']);
         }
 
         if ($res_n == 'srst_ip') {
-            $res_value = $this->convertCsvToArray($sccp_defaults[$res_n]['data']);
+            $res_value = $this->convertCsvToArray(($sccp_defaults[$res_n] ?? [])['data'] ?? '');
         }
         if (empty($res_value)) {
             $res_value = array((string) $child->default);
@@ -235,12 +266,12 @@ class formcreate
                                     if ($value['value']=='NONE' && empty($res_value)) {
                                         $res_vf = true;
                                     }
-                                    if ((isset($res_value[0]['internal'])) || ($res_value[0] == 'internal')) {
+                                    if ((isset($res_value[0]['internal'])) || (isset($res_value[0]) && $res_value[0] == 'internal')) {
                                         $res_vf = true;
                                         // Remove the value from $res_value so that do not add empty row for internal
                                         array_shift($res_value);
                                         // If now have an empty array, add a new empty element
-                                        if (count($res_value) == 0) {
+                                        if (!is_array($res_value) || count($res_value) == 0) {
                                             // although handle also ip, internal is never set for those arrays
                                             $res_value[0] = array('net'=>"", 'mask' =>"");
                                         }
@@ -249,18 +280,18 @@ class formcreate
                                     $opt_class="button-checkbox";
                                     if (!empty($value->option_hide)) {
                                         $opt_class .= " sccp_button_hide";
-                                        $opt_hide = ' data-vhide="'.$value->option_hide.'" data-btn="checkbox" data-clhide="'.$value->option_hide['class'].'" ';
+                                        $opt_hide = ' data-vhide="'.$value->option_hide.'" data-btn="checkbox" data-clhide="'.(string)($value->option_hide['class'] ?? '').'" ';
                                     }
                                     if (!empty($child->option_show)) {
                                         if (empty($opt_hide)) {
                                             $opt_hide =' class="sccp_button_hide" ';
                                         }
-                                        $opt_hide .= ' data-vshow="'.$child->option_show.'" data-clshow="'.$child->option_show['class'].'" ';
+                                        $opt_hide .= ' data-vshow="'.$child->option_show.'" data-clshow="'.(string)($child->option_show['class'] ?? '').'" ';
                                     }
 
                                     if (!empty($value->option_disabled)) {
                                         $opt_class .= " sccp_button_disabled";
-                                        $opt_hide = ' data-vhide="'.$value->option_disabled.'" data-btn="checkbox" data-clhide="'.$value->option_disabled['class'].'" ';
+                                        $opt_hide = ' data-vhide="'.$value->option_disabled.'" data-btn="checkbox" data-clhide="'.(string)($value->option_disabled['class'] ?? '').'" ';
                                     }
 
                                     if (!empty($value->class)) {
@@ -275,7 +306,7 @@ class formcreate
                             }
                             $opt_class = "col-sm-7 ".$res_id."-gr";
                             if (!empty($child->class)) {
-                                $opt_class .= " ".(string)$child->class;
+                                $opt_class .= " ".self::safeStr($child->class);
                             }
                             echo '<div class = "'.$opt_class.'">';
                             $i=1;
@@ -286,15 +317,26 @@ class formcreate
                                 foreach ($child->xpath('input') as $value) {
                                     $field_id = (string)$value['field'];
                                     $res_n = $res_id.'['.$i.']['.$field_id.']';
+                                    
+                                    // Initialize array to prevent undefined key errors
+                                    if (!isset($opt_at[$field_id])) {
+                                        $opt_at[$field_id] = array();
+                                    }
+                                    
                                     if (!empty($value->class)) {
                                         $opt_at[$field_id]['class']='form-control ' .(string)$value->class;
+                                    } else {
+                                        $opt_at[$field_id]['class'] = 'form-control';
                                     }
 
-                                    $defValue = (isset($addrArr[$field_id])) ? $addrArr[$field_id]: "";
-                                    echo '<input type="text" name="'. $res_n.'" class="'.$opt_at[$field_id]['class'].'" value="'. $defValue .'"';
+                                    $defValue = (isset($addrArr[$field_id])) ? $addrArr[$field_id] : "";
+                                    echo '<input type="text" name="'. self::h($res_n) .'" class="'. self::h($opt_at[$field_id]['class']) .'" value="'. self::h($defValue) .'"';
 
 
                                     if (isset($value->options)) {
+                                        if (!isset($opt_at[$field_id]['options'])) {
+                                            $opt_at[$field_id]['options'] = array();
+                                        }
                                         foreach ($value->options ->attributes() as $optkey => $optval) {
                                             $opt_at[$field_id]['options'][$optkey]=(string)$optval;
                                             $opt_at[$field_id]['nameseparator'] = (null !== (string)$value['nameseparator']) ? (string)$value['nameseparator'] : '';
@@ -305,11 +347,11 @@ class formcreate
                                 }
 
                                 if (!empty($child->add_pluss)) {
-                                    if ($i <= count($res_value)) {
+                                    if (is_array($res_value) && $i <= count($res_value)) {
                                         echo '<button type="button" class="btn btn-danger btn-lg input-js-remove" id="'.$res_id.$i.'-btn-del" data-id="'.$res_id.$i.'"><i class="fa fa-minus pull-right"></i></button>';
                                     }
                                     // only add plus button to the last row
-                                    if ($i == count($res_value)) {
+                                    if (is_array($res_value) && $i == count($res_value)) {
                                         echo '<button type="button" class="btn btn-primary btn-lg input-js-add" id="'.$res_id.$i.'-btn-add" data-id="'.$res_id.'" data-row="'.$i.'" data-for="'.$res_id.'" data-max="'.$max_row.'"data-json="'.bin2hex(json_encode($opt_at)).'"><i class="fa fa-plus pull-right"></i></button>';
                                     }
                                 }
@@ -338,17 +380,21 @@ class formcreate
     }
 
     function addElementIS($child, $fvalues, $sccp_defaults,$npref, $disabledButtons) {
+        $child->help = self::safeStr($child->help ?? '');
+        $child->meta_help = self::safeStr($child->meta_help ?? '');
       if ($npref == 'sccp_hw_') {
           $this->buttonDefLabel = 'site';
           $this->buttonHelpLabel = 'device';
       }
-        $res_n =  (string)$child->name;
+        $res_n = self::safeStr($child->name ?? '');
         $res_id = $npref.$res_n;
         $res_ext = str_replace($npref,'',$res_n);
         $usingSysDefaults = true;
-        if (!empty($metainfo[$res_n])) {
-            if ($child->meta_help == '1' || $child->help == 'Help!') {
-                $child->help = $metaInfo[$res_n];
+        if (!empty($metainfo[$res_n] ?? null)) {
+            $helpStr = self::safeStr($child->help);
+            if (self::safeStr($child->meta_help) === '1' || $helpStr === 'Help!') {
+                $h = $metainfo[$res_n] ?? $helpStr;
+                $child->help = self::safeStr($h);
             }
         }
 
@@ -376,15 +422,16 @@ class formcreate
                     if (!empty($child->value)) {
                          $res_v = (string)$child->value;
                     }
-                    if (!empty($fvalues[$res_n])) {
-                        if (($fvalues[$res_n]['data'] != '') ) {
-                            $res_v = (string)$fvalues[$res_n]['data'];
+                    $fval = $fvalues[$res_n] ?? array();
+                    if (!empty($fval['data'] ?? null)) {
+                        if (($fval['data'] ?? '') != '') {
+                            $res_v = (string)$fval['data'];
                         }
                     }
-                    if ($sccp_defaults[$res_n]['systemdefault'] != $res_v) {
+                    if (($sccp_defaults[$res_n]['systemdefault'] ?? '') != $res_v) {
                         $usingSysDefaults = false;
                     }
-                    if (!empty($sccp_defaults[$res_n]['systemdefault'])) {
+                    if (!empty($sccp_defaults[$res_n]['systemdefault'] ?? '')) {
                     // There is a system default, so add button to customise or reset
                     // the closing } is after the code to include the button at line ~438
 
@@ -404,14 +451,14 @@ class formcreate
                                 echo " class=sccp-edit :checked ";
                             } else {
                                 // reverting to chan-sccp default values
-                                echo " data-default={$sccp_defaults[$res_n]['systemdefault']} class=sccp-restore ";
+                                echo " data-default=" . ($sccp_defaults[$res_n]['systemdefault'] ?? '') . " class=sccp-restore ";
                             }
                             ?>
                         >
                         <label
                             <?php
                             echo "for=usedefault_{$res_id} >";
-                            echo ($usingSysDefaults) ? "Customise" : "Use {$this->buttonDefLabel} defaults";
+                            echo ($usingSysDefaults) ? _("Customise") : sprintf(_("Use %s defaults"), $this->buttonDefLabel);
                             ?>
                         </label>
                       </span>
@@ -437,7 +484,7 @@ class formcreate
                         $opt_hide = '';
 
                         if ($usingSysDefaults) {
-                            $res_v = $sccp_defaults[$res_n]['systemdefault'];
+                            $res_v = $sccp_defaults[$res_n]['systemdefault'] ?? '';
                         }
                         if (!empty($child->option_hide)) {
                             $opt_hide = ' class="sccp_button_hide" data-vhide="'.$child->option_hide.'" data-clhide="'.$child->option_hide['class'].'" ';
@@ -446,14 +493,14 @@ class formcreate
                             if (empty($opt_hide)) {
                                 $opt_hide =' class="sccp_button_hide" ';
                             }
-                            $opt_hide .= ' data-vshow="'.$child->option_show.'" data-clshow="'.$child->option_show['class'].'" ';
+                            $opt_hide .= ' data-vshow="'.$child->option_show.'" data-clshow="'.(string)($child->option_show['class'] ?? '').'" ';
                         }
                         foreach ($child->xpath('button') as $value) {
                             $opt_disabled = '';
                             if (in_array($value, $disabledButtons )) {
                                 $opt_disabled = 'disabled';
                             }
-                            $val_check = strtolower((string)$value[@value]);
+                            $val_check = strtolower((string)(isset($value['value']) ? $value['value'] : $value));
                             if ($val_check == strtolower($res_v)) {
                                 $val_check = "checked";
                             } else {
@@ -463,8 +510,9 @@ class formcreate
                                    } else {$val_check = "";}
                                 } else {$val_check = "";}
                             }
-                            echo "<input type=radio name= {$res_id} id=${res_id}_{$i} value='{$value[@value]}' {$val_check} {$opt_hide} {$opt_disabled}>";
-                            echo "<label for= {$res_id}_{$i}>{$value}</label>";
+                            $optVal = (string)(isset($value['value']) ? $value['value'] : $value);
+                            echo "<input type=\"radio\" name=\"" . self::h($res_id) . "\" id=\"" . self::h($res_id . '_' . $i) . "\" value=\"" . self::h($optVal) . "\" {$val_check} {$opt_hide} {$opt_disabled}>";
+                            echo "<label for=\"" . self::h($res_id . '_' . $i) . "\">" . self::h($value) . "</label>";
                             $i++;
                         }
                         ?>
@@ -480,16 +528,20 @@ class formcreate
     }
 
     function addElementSL($child, $fvalues, $sccp_defaults,$npref, $installedLangs) {
-    //       Input element Select SLS - System Language
-        $res_n =  (string)$child ->name;
+        $child->help = self::safeStr($child->help ?? '');
+        $child->meta_help = self::safeStr($child->meta_help ?? '');
+        $res_n = self::safeStr($child->name ?? '');
         $res_id = $npref.$res_n;
         $child->value ='';
         // $select_opt is an associative array for these types.
-        if (!empty($metainfo[$res_n])) {
-            if ($child->meta_help == '1' || $child->help == 'Help!') {
-                $child->help = $metaInfo[$res_n];
+        if (!empty($metainfo[$res_n] ?? null)) {
+            $helpStr = self::safeStr($child->help);
+            if (self::safeStr($child->meta_help) === '1' || $helpStr === 'Help!') {
+                $h = $metainfo[$res_n] ?? $helpStr;
+                $child->help = self::safeStr($h);
             }
         }
+        $child->class = self::safeStr($child->class ?? '') ?: 'form-control';
         switch ($child['type']) {
             case 'SLS':
                 $syslangs = array();
@@ -499,17 +551,27 @@ class formcreate
                 $select_opt= $syslangs;
                 break;
             case 'SLTD':
-                // Device Language
+                // Device Language: show all available from XML so user can choose any language (incl. not yet downloaded)
                 $select_opt = array('xx' => 'No language packs found');
-                if (!empty($installedLangs['languages']['have'])) {
-                    $select_opt = (array)$installedLangs['languages']['have'];
+                $avail = (array)($installedLangs['languages']['available'] ?? []);
+                $have = (array)($installedLangs['languages']['have'] ?? []);
+                if (!empty($avail) || !empty($have)) {
+                    $select_opt = array();
+                    foreach (array_merge($avail, array_diff($have, $avail)) as $v) {
+                        $select_opt[(string)$v] = (string)$v;
+                    }
                 }
                 break;
             case 'SLTN':
-                // Network Language
+                // Network Country: show all available from XML so user can choose any country
                 $select_opt = array('xx' => 'No country packs found');
-                if (!empty($installedLangs['countries']['have'])) {
-                    $select_opt = (array)$installedLangs['countries']['have'];
+                $avail = (array)($installedLangs['countries']['available'] ?? []);
+                $have = (array)($installedLangs['countries']['have'] ?? []);
+                if (!empty($avail) || !empty($have)) {
+                    $select_opt = array();
+                    foreach (array_merge($avail, array_diff($have, $avail)) as $v) {
+                        $select_opt[(string)$v] = (string)$v;
+                    }
                 }
                 break;
             case 'SLZ':
@@ -523,18 +585,17 @@ class formcreate
                 break;
             case 'SLA':
             $select_opt = array();
-                if (!empty($fvalues[$res_n])) {
-                    if (!empty($fvalues[$res_n]['data'])) {
-                        $res_value = explode(';', $fvalues[$res_n]['data']);
-                    }
-                    if (empty($res_value)) {
-                        $res_value = array((string) $child->default);
-                    }
-                    foreach ($res_value as $key) {
-                        $select_opt[$key]= $key;
-                    }
+                $fval = $fvalues[$res_n] ?? array();
+                if (!empty($fval['data'] ?? null)) {
+                    $res_value = explode(';', $fval['data']);
                 }
-
+                if (empty($res_value)) {
+                    $res_value = array((string) $child->default);
+                }
+                foreach ($res_value as $key) {
+                    $select_opt[$key]= $key;
+                }
+                break;
             case 'SLM':
                 if (function_exists('music_list')) {
                     $moh_list = music_list();
@@ -557,7 +618,7 @@ class formcreate
             case 'SLP':
                 $dialplan_list = array();
                 foreach (\FreePBX::Sccp_manager()->getDialPlanList() as $tmpkey) {
-                    $tmp_id = $tmpkey['id'];
+                    $tmp_id = $tmpkey['id'] ?? '';
                     $dialplan_list[$tmp_id] = $tmp_id;
                 }
                 $select_opt= $dialplan_list;
@@ -566,13 +627,9 @@ class formcreate
                 $select_opt = array();
                 break;
         }
-        if (empty($child->class)) {
-            $child->class = 'form-control';
-        }
-        if (!empty($fvalues[$res_n])) {
-            if (!empty($fvalues[$res_n]['data'])) {
-                $child->value = $fvalues[$res_n]['data'];
-            }
+        $fval = $fvalues[$res_n] ?? array();
+        if (!empty($fval['data'] ?? null)) {
+            $child->value = self::safeStr($fval['data'] ?? '');
         }
         if (empty($child->value)) {
             if (!empty($child->default)) {
@@ -593,22 +650,24 @@ class formcreate
                             echo  '<select name="'.$res_id.'" class="'. $child->class . '" id="' . $res_id . '">';
                             foreach ($select_opt as $key => $val) {
                                 if (is_array($val)) {
-                                    $opt_key = (isset($val['id'])) ? $val['id'] : $key;
-                                    $opt_val = (isset($val['val'])) ? $val['val'] : $val;
+                                    $opt_key = $val['id'] ?? $key;
+                                    $opt_val = $val['val'] ?? $key;
+                                    // Avoid using array as label (e.g. SLK softkeyset: show keyset name, not full key list)
+                                    if (is_array($opt_val)) {
+                                        $opt_val = $opt_key;
+                                    }
                                 } else if (\FreePBX::Sccp_manager()->is_assoc($select_opt)){
-                                    // have associative array
                                     $opt_key = $key;
                                     $opt_val = $val;
                                 } else {
-                                    // Have simple array
                                     $opt_key = $val;
                                     $opt_val = $val;
                                 }
-                                echo '<option value="' . $opt_key . '"';
-                                if ($opt_key == $child->value) {
+                                echo '<option value="' . self::h($opt_key) . '"';
+                                if ((string)$opt_key === (string)$child->value) {
                                     echo ' selected="selected"';
                                 }
-                                echo "> {$opt_val} </option>";
+                                echo '>' . self::h($opt_val) . '</option>';
                             }
                             ?>
                             </select>
@@ -626,47 +685,46 @@ class formcreate
     }
 
     function addElementSLNA($child, $fvalues, $sccp_defaults,$npref, $installedLangs) {
-    //       Input element Select SLS - System Language with add from external
+        $child->help = self::safeStr($child->help ?? '');
+        $child->meta_help = self::safeStr($child->meta_help ?? '');
         global $amp_conf;
-        $res_n =  (string)$child ->name;
+        $res_n = self::safeStr($child->name ?? '');
         $res_id = $npref.$res_n;
         $child->value ='';
         $selectArray = array();
         // $select_opt is an associative array for these types.
-        if (!empty($metainfo[$res_n])) {
-            if ($child->meta_help == '1' || $child->help == 'Help!') {
-                $child->help = $metaInfo[$res_n];
+        if (!empty($metainfo[$res_n] ?? null)) {
+            $helpStr = self::safeStr($child->help);
+            if (self::safeStr($child->meta_help) === '1' || $helpStr === 'Help!') {
+                $h = $metainfo[$res_n] ?? $helpStr;
+                $child->help = self::safeStr($h);
             }
         }
 
+        $child->class = self::safeStr($child->class ?? '') ?: 'form-control';
         switch ($child['type']) {
             case 'SLDA':
                 $select_opt = array('xx' => 'No language packs found');
-                if (!empty($installedLangs['languages']['have'])) {
-                    $select_opt = $installedLangs['languages']['have'];
+                if (!empty($installedLangs['languages']['have'] ?? [])) {
+                    $select_opt = $installedLangs['languages']['have'] ?? [];
                 }
-                $selectArray = $installedLangs['languages']['available'];
+                $selectArray = $installedLangs['languages']['available'] ?? [];
                 $requestType = 'locale';
                 break;
 
             case 'SLNA':
                 $select_opt = array('xx' => 'No country packs found');
-                if (!empty($installedLangs['countries']['have'])) {
-                    $select_opt = $installedLangs['countries']['have'];
+                if (!empty($installedLangs['countries']['have'] ?? [])) {
+                    $select_opt = $installedLangs['countries']['have'] ?? [];
                 }
-                $selectArray = $installedLangs['countries']['available'];
+                $selectArray = $installedLangs['countries']['available'] ?? [];
                 $requestType = 'country';
               break;
         }
 
-
-        if (empty($child->class)) {
-            $child->class = 'form-control';
-        }
-        if (!empty($fvalues[$res_n])) {
-            if (!empty($fvalues[$res_n]['data'])) {
-                $child->value = $fvalues[$res_n]['data'];
-            }
+        $fval = $fvalues[$res_n] ?? array();
+        if (!empty($fval['data'] ?? null)) {
+            $child->value = self::safeStr($fval['data'] ?? '');
         }
         if (empty($child->value)) {
             if (!empty($child->default)) {
@@ -679,7 +737,7 @@ class formcreate
             <div class="row">
                 <div class="form-group">
                     <?php
-                    include($amp_conf['AMPWEBROOT'] . '/admin/modules/sccp_manager/views/getFileModal.html');
+                    include(($amp_conf['AMPWEBROOT'] ?? '') . '/admin/modules/sccp_manager/views/getFileModal.html');
                     ?>
 
                     <div class="col-md-3">
@@ -693,11 +751,11 @@ class formcreate
                             foreach ($select_opt as $key => $val) {
                                     $opt_key = $key;
                                     $opt_val = $val;
-                                echo '<option value="' . $opt_val . '"';
+                                echo '<option value="' . self::h($opt_val) . '"';
                                 if ($opt_val == $child->value) {
                                     echo ' selected="selected"';
                                 }
-                                echo "> {$opt_val} </option>";
+                                echo '>' . self::h($opt_val) . '</option>';
                             }
                             ?>
                             </select>
@@ -721,23 +779,21 @@ class formcreate
     }
 
     function addElementSD($child, $fvalues, $sccp_defaults,$npref) {
-      /*
-      *    Input element Select SDM  - Model List
-      *                         SDMS - Sip model List
-      *                         SDE  - Extension List
-      */
-        $res_n =  (string)$child ->name;
+        $child->help = self::safeStr($child->help ?? '');
+        $child->meta_help = self::safeStr($child->meta_help ?? '');
+        /* Input element Select SDM - Model List; SDMS - Sip model List; SDE - Extension List */
+        $res_n = self::safeStr($child->name ?? '');
         $res_id = $npref.$res_n;
+        $child->class = self::safeStr($child->class ?? '') ?: 'form-control';
 
-        if (!empty($metainfo[$res_n])) {
-            if ($child->meta_help == '1' || $child->help == 'Help!') {
-                $child->help = $metaInfo[$res_n];
+        if (!empty($metainfo[$res_n] ?? null)) {
+            $helpStr = self::safeStr($child->help);
+            if (self::safeStr($child->meta_help) === '1' || $helpStr === 'Help!') {
+                $h = $metainfo[$res_n] ?? $helpStr;
+                $child->help = self::safeStr($h);
             }
         }
 
-        if (empty($child->class)) {
-            $child->class = 'form-control';
-        }
         switch ($child['type']) {
             case 'SDM':
                 $model_list = \FreePBX::Sccp_manager()->dbinterface->getDb_model_info('ciscophones', 'model');
@@ -754,22 +810,22 @@ class formcreate
                 foreach ($assignedExts as $name => $nameArr ) {
                       $select_opt[$name]['label'] .= " -  in use";
                 }
-                $child->default = $fvalues['defaultLine'];
+                $child->default = $fvalues['defaultLine'] ?? '';
                 break;
             case 'SDMF':
                 // Sip extensions
                 $select_opt = \FreePBX::Sccp_manager()->dbinterface->getSipTableData('extensionList');
-                $child->default = $fvalues['defaultLine'];
+                $child->default = $fvalues['defaultLine'] ?? '';
                 break;
             case 'SDE':
                 $extension_list = \FreePBX::Sccp_manager()->dbinterface->getDb_model_info('extension', 'model');
                 $extension_list[] = array( 'model' => 'NONE', 'vendor' => 'CISCO', 'dns' => '0');
                 foreach ($extension_list as &$data) {
-                    $d_name = explode(';', $data['model']);
+                    $d_name = explode(';', $data['model'] ?? '');
                     if (is_array($d_name) && (count($d_name) > 1)) {
-                        $data['description'] = count($d_name).'x '.$d_name[0];
+                        $data['description'] = count($d_name).'x '.($d_name[0] ?? '');
                     } else {
-                        $data['description'] = $data['model'];
+                        $data['description'] = $data['model'] ?? '';
                     }
                 }
                 unset($data);
@@ -796,33 +852,32 @@ class formcreate
                         }
                     }
                             echo  '>';
-
                             $fld  = (string)$child->select['name'];
                             $flv  = (string)$child->select['name'];
                             $flv2 = (string)$child->select['addlabel'];
                             $flk  = (string)$child->select['dataid'];
                             $flkv = (string)$child->select['dataval'];
                             $key  = (string)$child->default;
-                    if (!empty($fvalues[$res_n])) {
-                        if (!empty($fvalues[$res_n]['data'])) {
-                            $child->value = $fvalues[$res_n]['data'];
-                            $key = $fvalues[$res_n]['data'];
-                        }
+                    $fval = $fvalues[$res_n] ?? array();
+                    if (!empty($fval['data'] ?? null)) {
+                        $child->value = self::safeStr($fval['data'] ?? '');
+                        $key = $fval['data'];
                     }
                     foreach ($select_opt as $data) {
-                        echo '<option value="' . $data[$fld] . '"';
-                        if ($key == $data[$fld]) {
+                        $optVal = $data[$fld] ?? '';
+                        echo '<option value="' . self::h($optVal) . '"';
+                        if ($key === (string)$optVal) {
                             echo ' selected="selected"';
                         }
                         if (!empty($flk)) {
-                            echo ' data-id="'.$data[$flk].'"';
+                            echo ' data-id="'. self::h($data[$flk] ?? '') .'"';
                         }
                         if (!empty($flkv)) {
-                            echo ' data-val="'.$data[$flkv].'"';
+                            echo ' data-val="'. self::h($data[$flkv] ?? '') .'"';
                         }
-                        echo '>' . $data[$flv];
+                        echo '>' . self::h($data[$flv] ?? '');
                         if (!empty($flv2)) {
-                            echo ' / '.$data[$flv2];
+                            echo ' / ' . self::h($data[$flv2] ?? '');
                         }
                         echo '</option>';
                     }
@@ -841,18 +896,21 @@ class formcreate
     }
 
     function addElementITED($child, $fvalues, $sccp_defaults, $npref, $napref) {
+        $child->help = self::safeStr($child->help ?? '');
+        $child->meta_help = self::safeStr($child->meta_help ?? '');
+        $child->label = self::safeStr($child->label ?? '');
+        $child->class = self::safeStr($child->class ?? '');
         $res_input = '';
-        $res_na =  (string)$child->name;
+        $res_na = self::safeStr($child->name ?? '');
 
     //        $res_value
         $lnhtm = '';
         $res_id = $napref.$child->name;
         $i = 0;
 
-        if (!empty($fvalues[$res_na])) {
-            if (!empty($fvalues[$res_na]['data'])) {
-                $res_value = explode(';', $fvalues[$res_na]['data']);
-            }
+        $fval_na = $fvalues[$res_na] ?? array();
+        if (!empty($fval_na['data'] ?? null)) {
+            $res_value = explode(';', $fval_na['data']);
         }
         if (empty($res_value)) {
             $res_value = array((string) $child->default);
@@ -872,6 +930,14 @@ class formcreate
                 $fields_id = (string)strtolower($value['field']);
                 $res_n  = $res_id.'['.$i.']['.$fields_id.']';
                 $res_ni = $res_id.'_'.$i.'_'.$fields_id;
+
+                // Initialize array to prevent undefined key errors
+                if (!isset($opt_at[$fields_id])) {
+                    $opt_at[$fields_id] = array();
+                }
+                if (!isset($opt_at[$fields_id]['options'])) {
+                    $opt_at[$fields_id]['options'] = array();
+                }
 
                 $opt_at[$fields_id]['display_prefix']=(string)$value['display_prefix'];
                 $opt_at[$fields_id]['display_sufix']=(string)$value['display_sufix'];
@@ -893,13 +959,13 @@ class formcreate
                 $res_opt['inp_end'] = '<span class="input-group-addon" id="bases_'.$res_n.'">'.$opt_at[$fields_id]['display_sufix'].'</span></div>';
                 switch ($value['type']) {
                     case 'date':
-                        echo $res_opt['inp_st'].'<input type="date" name="'. $res_n.'" value="'.$res_vf[$i2].'"'.$res_opt['addon']. '>'.$res_opt['inp_end'];
+                        echo $res_opt['inp_st'].'<input type="date" name="'. self::h($res_n) .'" value="'. self::h($res_vf[$i2] ?? '') .'"'.$res_opt['addon']. '>'.$res_opt['inp_end'];
                         break;
                     case 'number':
-                        echo $res_opt['inp_st'].'<input type="number" name="'. $res_n.'" value="'.$res_vf[$i2].'"'.$res_opt['addon']. '>'.$res_opt['inp_end'];
+                        echo $res_opt['inp_st'].'<input type="number" name="'. self::h($res_n) .'" value="'. self::h($res_vf[$i2] ?? '') .'"'.$res_opt['addon']. '>'.$res_opt['inp_end'];
                         break;
                     case 'input':
-                        echo $res_opt['inp_st'].'<input type="text" name="'. $res_n.'" value="'.$res_vf[$i2].'"'.$res_opt['addon']. '>'.$res_opt['inp_end'];
+                        echo $res_opt['inp_st'].'<input type="text" name="'. self::h($res_n) .'" value="'. self::h($res_vf[$i2] ?? '') .'"'.$res_opt['addon']. '>'.$res_opt['inp_end'];
                         break;
                     case 'title':
                         if ($i > 0) {
@@ -914,11 +980,11 @@ class formcreate
                         $opt_at[$fields_id]['data']='';
                         foreach ($value->xpath('data') as $optselect) {
                             $opt_at[$fields_id]['data'].= (string)$optselect.';';
-                            echo '<option value="' . $optselect. '"';
-                            if (strtolower((string)$optselect) == strtolower((string)$res_vf[$i2])) {
+                            echo '<option value="' . self::h($optselect) . '"';
+                            if (strtolower((string)$optselect) == strtolower((string)($res_vf[$i2] ?? ''))) {
                                 echo ' selected="selected"';
                             }
-                            echo '>' . (string)$optselect. '</option>';
+                            echo '>' . self::h($optselect) . '</option>';
                         }
                         echo  '</select>'.$res_opt['inp_end'];
                         break;
@@ -938,11 +1004,10 @@ class formcreate
     }
 
     function addElementHLP($child, $fvalues, $sccp_defaults,$npref) {
-        $res_n =  (string)$child ->name;
+        $child->label = self::safeStr($child->label ?? '');
+        $child->class = self::safeStr($child->class ?? '') ?: 'form-control';
+        $res_n = self::safeStr($child->name ?? '');
         $res_id = $npref.$res_n;
-        if (empty($child->class)) {
-            $child->class = 'form-control';
-        }
         ?>
 
         <div class="panel panel-default">
@@ -981,25 +1046,25 @@ class formcreate
     }
 
     function addElementSLTZN($child, $fvalues, $sccp_defaults,$npref) {
-    //       Input element Select SLTZN - System Time Zone
-        $res_n =  (string)$child ->name;
+        $child->help = self::safeStr($child->help ?? '');
+        $child->meta_help = self::safeStr($child->meta_help ?? '');
+        $res_n = self::safeStr($child->name ?? '');
         $res_id = $npref.$res_n;
         $child->value ='';
 
-        if (!empty($metainfo[$res_n])) {
-            if ($child->meta_help == '1' || $child->help == 'Help!') {
-                $child->help = $metaInfo[$res_n];
+        if (!empty($metainfo[$res_n] ?? null)) {
+            $helpStr = self::safeStr($child->help);
+            if (self::safeStr($child->meta_help) === '1' || $helpStr === 'Help!') {
+                $h = $metainfo[$res_n] ?? $helpStr;
+                $child->help = self::safeStr($h);
             }
         }
 
-        if (empty($child->class)) {
-            $child->class = 'form-control';
-        }
+        $child->class = self::safeStr($child->class ?? '') ?: 'form-control';
 
-        if (!empty($fvalues[$res_n])) {
-            if (!empty($fvalues[$res_n]['data'])) {
-                $child->value = $fvalues[$res_n]['data'];
-            }
+        $fval = $fvalues[$res_n] ?? array();
+        if (!empty($fval['data'] ?? null)) {
+            $child->value = self::safeStr($fval['data'] ?? '');
         }
 
         $child->value = \date_default_timezone_get();

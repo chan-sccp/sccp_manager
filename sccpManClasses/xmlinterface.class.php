@@ -15,8 +15,13 @@ namespace FreePBX\modules\Sccp_manager;
 
 class xmlinterface
 {
-    use \FreePBX\modules\Sccp_Manager\sccpManTraits\helperFunctions;
+    use \FreePBX\modules\Sccp_manager\sccpManTraits\helperFunctions;
     private $val_null = 'NONE'; /// REPLACE to null Field
+
+    /** @var object|null Parent Sccp_manager instance */
+    public $paren_class = null;
+    /** @var array<string, string> locale => code */
+    private $langCodeArray = array();
 
     public function __construct($parent_class = null)
     {
@@ -189,7 +194,7 @@ class xmlinterface
         if (!empty($dev_config['nametemplate'])) {
             $xml_template = "{$data_path}/{$dev_config['nametemplate']}";
         } else {
-            $xml_template = "{$data_path}/templates/SEP0000000000.cnf.xml_79df_template";
+            $xml_template = "{$data_path}/SEP0000000000.cnf.xml_79df_template";
         }
         $xml_name = "{$store_path}/{$dev_id}.cnf.xml";
         if (!file_exists($xml_template)) {
@@ -256,9 +261,9 @@ class xmlinterface
                                 //Now have an array of srst addresses - maybe empty
 
                                 foreach ($srst_addrs as $netKey => $netValue) {
-                                    $nodeName = "ipAddr${netKey}";
+                                    $nodeName = "ipAddr{$netKey}";
                                     $xnode->$nodeName = $netValue['ip'];
-                                    $nodeName = "port${netKey}";
+                                    $nodeName = "port{$netKey}";
                                     $xnode->$nodeName = $netValue['port'];
                                 }
                                 break;
@@ -746,7 +751,7 @@ class xmlinterface
                 if (!empty($get_settings[$hdr_prefix . 'dialtemplate_name'])) {
                     $put_file = (string) $get_settings[$hdr_prefix . 'dialtemplate_name'];
                 } else {
-                    $errors = array('Fields Dial Plan Name is requered !!');
+                    $errors = array('Fields Dial Plan Name is required !!');
                 }
             } else {
                 $put_file = (string) $get_settings['idtemplate'];
@@ -796,8 +801,11 @@ class xmlinterface
         $xmlstr .= "  <softKeySets>\n";
         foreach ($config[$name] as $key => $value) {
             $xmlstr .= '    <softKeySet id="' . $key . '">' . "\n";
-            foreach (explode(",", $value) as $keyvalue) {
-                $xmlstr .= '      <softKey keyID="' . $keyvalue . '" />' . "\n";
+            $keyvalues = array_filter(array_map('trim', explode(",", $value))); // Remove empty lines and whitespace
+            foreach ($keyvalues as $keyvalue) {
+                if (!empty($keyvalue)) {
+                    $xmlstr .= '      <softKey keyID="' . $keyvalue . '" />' . "\n";
+                }
             }
             $xmlstr .= "    </softKeySet>\n";
         }

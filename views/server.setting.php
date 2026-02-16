@@ -16,8 +16,10 @@
     </div -->
     <div class="fpbx-container container-fluid">
         <div class="row">
-            <div class="container">
-                <h2 style="border:2px solid Tomato;color:Tomato;" ><?php echo _("Warning : Any changes to the server configuration can cause all phones to restart"); ?></h2>
+            <div class="col-xs-12" style="margin-bottom:1em;">
+                <p style="text-align:center;margin:0;padding:0.75em 1em;border:2px solid #c9302c;border-radius:4px;background:#f2dede;color:#a94442;font-size:1em;">
+                    <?php echo _("Warning: Any changes to the server configuration can cause all phones to restart."); ?>
+                </p>
             </div>
         </div>
     </div>
@@ -39,7 +41,7 @@
         <div class="modal-content">
             <div class="modal-header">
                 <button type="button" class="close" data-dismiss="modal" aria-label="Close"><span aria-hidden="true">&times;</span></button>
-                <h4 class="modal-title" id="gridSystemModalLabel_Net">Device</h4>
+                <h4 class="modal-title" id="gridSystemModalLabel_Net"><?php echo _('Device'); ?></h4>
             </div>
             <div class="modal-body">
                 <ul class="nav nav-tabs" role="tablist">
@@ -50,8 +52,8 @@
             </div>
 
             <div class="modal-footer">
-                <button type="button" class="btn btn-default" data-dismiss="modal">Close</button>
-                <button type="button" class="btn btn-primary sccp_update" data-id="network_add" data-mode="new" id="network_add" data-dismiss="modal">Save</button>
+                <button type="button" class="btn btn-default" data-dismiss="modal"><?php echo _('Close'); ?></button>
+                <button type="button" class="btn btn-primary sccp_update" data-id="network_add" data-mode="new" id="network_add" data-dismiss="modal"><?php echo _('Save'); ?></button>
             </div>
         </div>
     </div>

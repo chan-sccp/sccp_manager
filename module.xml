@@ -1,7 +1,7 @@
 <module>
 	<rawname>sccp_manager</rawname>
 	<name>SCCP Manager</name>
-	<version>14.5.0.4</version>
+	<version>17.0.1.1</version>
 	<type>setup</type>
 	<category>SCCP Connectivity</category>
 	<publisher>Steve Lad, Alex GP</publisher>
@@ -43,15 +43,19 @@
 		 * Version 14.4.0.5 * - Fix issue #59.
 		 * Version 14.5.0.2 * - Fix issue #32.
 		 * Version 14.5.0.4 * - Fix issue where values with spaces are truncated. Preserve softkeys accross installs
+		 * Version 14.6.0.0 * - PHP 8.3, FreePBX 16/17, Asterisk 21/22/23: namespace fixes, null-safe ops, DB::IsError removed, module.xml deps updated
+		 * Version 17.0.1.0 * - Production-ready: XSS escaping in views, i18n pass, Throwable logging on load, module version 17.0.1.0; depends php 8.3
+		 * Version 17.0.1.1 * - Load Image dropdown in model edit; README Deployment section; .gitignore workspace/IDE
 	</changelog>
 	<location>https://github.com/chan-sccp/sccp_manager</location>
 	<depends>
-		<version>15</version>
-		<phpversion>7.0</phpversion>
+		<version>16</version>
+		<phpversion>8.2</phpversion>
 		<phpcomponent>zip</phpcomponent>
 	</depends>
 	<supported>
-		<version>13.0.0.2M</version>
+		<version>16.0.0.0</version>
+		<version>17.0.0.0</version>
 	</supported>
 	<info>https://github.com/chan-sccp/sccp_manager</info>
 	<updateurl>https://raw.githubusercontent.com/chan-sccp/sccp_manager/develop/sccpManagerUpdater.json</updateurl>
@@ -81,9 +85,9 @@
 			<field name="directrtp" type="string" notnull="false"/>
 			<field name="softkeyset" type="string" length="100" default="softkeyset" notnull="false"/>
 			<field name="audio_tos" type="string" length="11" default="0xB8" notnull="false"/>
-			<field name="audio_cos" type="string" length="1" default="6" notnull="false"/>
+			<field name="audio_cos" type="string" length="11" default="0x6" notnull="false"/>
 			<field name="video_tos" type="string" length="11" default="0x88" notnull="false"/>
-			<field name="video_cos" type="string" length="1" default="5" notnull="false"/>
+			<field name="video_cos" type="string" length="11" default="0x5" notnull="false"/>
 			<field name="conf_allow" type="string" default="on"/>
 			<field name="conf_play_general_announce" type="string" length="3" default="on" notnull="false"/>
 			<field name="conf_play_part_announce" type="string" default="on"/>
